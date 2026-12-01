@@ -123,6 +123,14 @@ class ProjectSchema(Schema):
     metrics = fields.List(fields.Nested(_MetricSchema), load_default=list)
 
 
+class ProjectReorderSchema(Schema):
+    ordered_ids = fields.List(
+        fields.Int(strict=True, validate=validate.Range(min=1)),
+        required=True,
+        validate=validate.Length(min=1),
+    )
+
+
 class CertificateSchema(Schema):
     title = fields.Str(required=True, validate=validate.Length(min=2, max=255))
     issuer = fields.Str(required=True, validate=validate.Length(min=2, max=255))

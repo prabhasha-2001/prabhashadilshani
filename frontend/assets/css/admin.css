@@ -162,6 +162,38 @@
 }
 .row-actions button:hover { color: var(--text); border-color: var(--line-strong); }
 .row-actions button.danger:hover { color: var(--danger); border-color: rgba(255, 123, 138, 0.5); }
+.data-table tbody tr { transition: transform 160ms ease, box-shadow 160ms ease, background 160ms ease; }
+.data-table tbody.is-reordering { user-select: none; }
+.data-table tbody tr.is-dragging {
+  position: relative; z-index: 2; transition: none; background: var(--panel-2);
+  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.28);
+}
+.data-table tbody tr.drop-before td { box-shadow: inset 0 2px 0 var(--accent); }
+.data-table tbody tr.drop-after td { box-shadow: inset 0 -2px 0 var(--accent); }
+.drag-column, .drag-cell { width: 44px; }
+.drag-cell { padding-left: 0.55rem !important; padding-right: 0.2rem !important; }
+.drag-handle {
+  border: 1px solid transparent; background: transparent; color: var(--muted);
+  border-radius: 7px; padding: 0.12rem 0.35rem; font-size: 0.92rem; line-height: 1.2;
+  letter-spacing: -0.18em; cursor: grab; touch-action: none;
+}
+.drag-handle:hover, .drag-handle:focus-visible {
+  color: var(--text); border-color: var(--line-strong); background: var(--panel-2); outline: none;
+}
+.drag-handle:active { cursor: grabbing; }
+.drag-handle:disabled { opacity: 0.4; cursor: not-allowed; }
+.reorder-status {
+  display: inline-flex; align-items: center; gap: 0.4rem; align-self: center;
+  padding: 0.25rem 0.55rem; border: 1px solid var(--line); border-radius: 99px;
+  background: var(--panel-2); color: var(--muted); font-size: 0.7rem; white-space: nowrap;
+}
+.reorder-status.is-saving::before {
+  content: ""; width: 0.55rem; height: 0.55rem; border-radius: 50%;
+  border: 2px solid currentColor; border-right-color: transparent; animation: reorder-spin 700ms linear infinite;
+}
+.reorder-status.is-success { color: var(--success); border-color: rgba(78, 226, 165, 0.35); }
+.reorder-status.is-error { color: var(--danger); border-color: rgba(255, 123, 138, 0.35); }
+@keyframes reorder-spin { to { transform: rotate(360deg); } }
 .badge {
   display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.18rem 0.5rem;
   border-radius: 99px; font-size: 0.66rem; font-weight: 600; border: 1px solid var(--line);
@@ -385,4 +417,8 @@
   .bars { gap: 2px; height: 110px; }
   .source-row .source-bar { max-width: 42px; }
   .activity-list time { font-size: 0.62rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .data-table tbody tr, .reorder-status.is-saving::before { transition: none; animation: none; }
 }

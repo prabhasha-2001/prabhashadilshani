@@ -89,7 +89,7 @@ def list_projects():
     page, per_page = parse_pagination()
     query = Project.query.filter(Project.is_deleted.is_(False), Project.status == "published")
     _apply_project_filters(query)
-    query = apply_sort(query, Project, default="-featured,-display_order")
+    query = apply_sort(query, Project, default="-featured,display_order,id")
 
     search = request.args.get("q", "").strip()
     if search:

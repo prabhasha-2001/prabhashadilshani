@@ -671,6 +671,9 @@
   function genericResource(config) {
     return async function render() {
       const state = { page: 1, q: "", filters: {} };
+      const reorder = config.reorder || null;
+      const draggable = Boolean(reorder && canWrite());
+      const rowColumnCount = () => config.columns.length + (draggable ? 1 : 0);
       const filterHtml = (config.filters || [])
         .map(
           (filter) =>
@@ -684,6 +687,7 @@
         <div class="view-head">
           <div><h1>${esc(config.title)}</h1><p>${esc(config.description || "")}</p></div>
           <div class="view-actions">
+            ${draggable ? `<span class="reorder-status" id="reorder-status" role="status" aria-live="polite">Drag rows to reorder</span>` : ""}
             ${config.headerActions || ""}
             ${canWrite() ? `<button class="btn btn-primary btn-sm" type="button" id="new-record">+ New ${esc(config.singular)}</button>` : ""}
           </div>
@@ -696,8 +700,8 @@
           </div>
           <div class="table-wrap">
             <table class="data-table">
-              <thead><tr>${config.columns.map((column) => `<th>${esc(column.label)}</th>`).join("")}<th style="text-align:right">Actions</th></tr></thead>
-              <tbody id="resource-body">${loadingRows(config.columns.length)}</tbody>
+              <thead><tr>${draggable ? '<th class="drag-column" aria-label="Reorder"></th>' : ""}${config.columns.map((column) => `<th>${esc(column.label)}</th>`).join("")}<th style="text-align:right">Actions</th></tr></thead>
+              <tbody id="resource-body">${loadingRows(rowColumnCount())}</tbody>
             </table>
           </div>
           <div class="pagination" id="resource-pagination"></div>
@@ -706,9 +710,213 @@
       const body = $("#resource-body");
       const count = $("#resource-count");
       const pagination = $("#resource-pagination");
+      const reorderStatus = draggable ? $("#reorder-status") : null;
+      let reorderSaving = false;
+      let dragState = null;
+
+      function setReorderStatus(message, tone = "") {
+        if (!reorderStatus) return;
+        reorderStatus.textContent = message;
+        reorderStatus.classList.toggle("is-saving", tone === "saving");
+        reorderStatus.classList.toggle("is-success", tone === "success");
+        reorderStatus.classList.toggle("is-error", tone === "error");
+      }
+
+      function setReorderControlsDisabled(disabled) {
+        body.querySelectorAll("[data-drag-handle]").forEach((handle) => {
+          handle.disabled = disabled;
+        });
+      }
+
+      function renderRows(items) {
+        body._items = items;
+        if (!items.length) {
+          body.innerHTML = emptyRow(rowColumnCount(), config.emptyMessage);
+          return;
+        }
+        body.innerHTML = items
+          .map((item) => {
+            const cells = config.columns
+              .map((column) => {
+                const value = column.render ? column.render(item) : esc(item[column.key] ?? "—");
+                return `<td class="${column.className || ""}">${value}</td>`;
+              })
+              .join("");
+            const dragCell = draggable
+              ? `<td class="drag-cell"><button class="drag-handle" type="button" data-drag-handle aria-label="Drag ${esc(item.title || item.name || `#${item.id}`)} to reorder" title="Drag or use arrow keys to reorder">⋮⋮</button></td>`
+              : "";
+            return `<tr data-id="${item.id}" data-featured="${item.featured ? "true" : "false"}">${dragCell}${cells}<td><div class="row-actions">
+              ${config.edit === false || !canWrite() ? "" : `<button type="button" data-action="edit" data-id="${item.id}">Edit</button>`}
+              ${config.extraActions ? config.extraActions(item) : ""}
+              ${config.delete === false || !canWrite() ? "" : `<button type="button" class="danger" data-action="delete" data-id="${item.id}">Delete</button>`}
+            </div></td></tr>`;
+          })
+          .join("");
+      }
+
+      function sameOrder(left, right) {
+        return left.length === right.length && left.every((item, index) => String(item.id) === String(right[index].id));
+      }
+
+      async function saveReorder(previousItems, nextItems) {
+        if (!reorder || reorderSaving) return;
+        reorderSaving = true;
+        setReorderControlsDisabled(true);
+        setReorderStatus("Saving order…", "saving");
+        renderRows(nextItems);
+        try {
+          const result = await api.put(reorder.endpoint, {
+            ordered_ids: nextItems.map((item) => Number(item.id))
+          });
+          const saved = Array.isArray(result?.data?.items) ? result.data.items : nextItems;
+          renderRows(saved);
+          setReorderStatus("Order saved", "success");
+          toast(reorder.successMessage || `${config.title} order saved`, "success");
+        } catch (error) {
+          renderRows(previousItems);
+          setReorderStatus("Order not saved", "error");
+          toast(error.message || `Could not save ${config.title.toLowerCase()} order`, "error");
+        } finally {
+          reorderSaving = false;
+          setReorderControlsDisabled(false);
+          setTimeout(() => {
+            if (!reorderSaving && !dragState) setReorderStatus("Drag rows to reorder");
+          }, 1800);
+        }
+      }
+
+      function moveByOffset(row, offset) {
+        const items = body._items || [];
+        const from = items.findIndex((item) => String(item.id) === row.dataset.id);
+        const to = from + offset;
+        if (from < 0 || to < 0 || to >= items.length || reorderSaving) return;
+        if (items[from].featured !== items[to].featured) {
+          setReorderStatus("Featured projects stay above other projects", "error");
+          return;
+        }
+        const nextItems = items.slice();
+        const [moved] = nextItems.splice(from, 1);
+        nextItems.splice(to, 0, moved);
+        if (!sameOrder(items, nextItems)) saveReorder(items, nextItems);
+      }
+
+      function clearDragVisuals() {
+        body.classList.remove("is-reordering");
+        body.querySelectorAll("tr[data-id]").forEach((row) => {
+          row.classList.remove("is-dragging", "drop-before", "drop-after");
+          row.style.transform = "";
+        });
+      }
+
+      function finishPointerDrag(event, commit) {
+        if (!dragState || event.pointerId !== dragState.pointerId) return;
+        const current = dragState;
+        dragState = null;
+        try {
+          current.handle.releasePointerCapture(current.pointerId);
+        } catch (_error) {
+          /* pointer capture may already be released */
+        }
+        clearDragVisuals();
+        const nextItems = current.finalItems || current.items;
+        if (!commit || !current.moved || sameOrder(current.items, nextItems)) {
+          renderRows(current.items);
+          setReorderStatus("Drag rows to reorder");
+          return;
+        }
+        saveReorder(current.items, nextItems);
+      }
+
+      function startPointerDrag(event) {
+        const handle = event.target.closest("[data-drag-handle]");
+        if (!handle || reorderSaving || dragState || event.button !== 0) return;
+        const row = handle.closest("tr[data-id]");
+        if (!row) return;
+        const items = body._items || [];
+        const from = items.findIndex((item) => String(item.id) === row.dataset.id);
+        if (from < 0) return;
+        event.preventDefault();
+        try {
+          handle.setPointerCapture(event.pointerId);
+        } catch (_error) {
+          /* pointer capture is a browser enhancement */
+        }
+        const baseRects = new Map();
+        body.querySelectorAll("tr[data-id]").forEach((tableRow) => {
+          baseRects.set(tableRow.dataset.id, tableRow.getBoundingClientRect());
+        });
+        dragState = {
+          pointerId: event.pointerId,
+          handle,
+          row,
+          items,
+          from,
+          startY: event.clientY,
+          startScrollY: window.scrollY,
+          rowHeight: row.getBoundingClientRect().height || 52,
+          moved: false,
+          finalItems: items,
+          baseRects,
+          indexById: new Map(items.map((item, index) => [String(item.id), index]))
+        };
+        row.classList.add("is-dragging");
+        body.classList.add("is-reordering");
+        setReorderStatus("Drag to reorder");
+      }
+
+      function movePointerDrag(event) {
+        if (!dragState || event.pointerId !== dragState.pointerId) return;
+        event.preventDefault();
+        const deltaY = event.clientY - dragState.startY;
+        if (Math.abs(deltaY) > 3) dragState.moved = true;
+        dragState.row.style.transform = `translateY(${deltaY}px)`;
+
+        const scrollDelta = window.scrollY - dragState.startScrollY;
+        const rows = Array.from(body.querySelectorAll("tr[data-id]")).filter((row) => row !== dragState.row);
+        const sameFeatured = rows.filter((row) => row.dataset.featured === dragState.row.dataset.featured);
+        let target = sameFeatured.length;
+        for (let index = 0; index < sameFeatured.length; index += 1) {
+          const rect = dragState.baseRects.get(sameFeatured[index].dataset.id);
+          if (rect && event.clientY < rect.top - scrollDelta + rect.height / 2) {
+            target = index;
+            break;
+          }
+        }
+
+        body.querySelectorAll("tr[data-id]").forEach((row) => {
+          row.classList.remove("drop-before", "drop-after");
+        });
+
+        if (sameFeatured.length) {
+          const insertionRow = target < sameFeatured.length ? sameFeatured[target] : sameFeatured[sameFeatured.length - 1];
+          insertionRow.classList.add(target < sameFeatured.length ? "drop-before" : "drop-after");
+        }
+
+        const others = dragState.items.filter((_item, index) => index !== dragState.from);
+        let insertAt = dragState.from;
+        if (sameFeatured.length) {
+          const anchor = target < sameFeatured.length ? sameFeatured[target] : sameFeatured[sameFeatured.length - 1];
+          const anchorIndex = others.findIndex((item) => String(item.id) === anchor.dataset.id);
+          insertAt = target < sameFeatured.length ? anchorIndex : anchorIndex + 1;
+        }
+        if (insertAt < 0) insertAt = dragState.from;
+
+        const finalItems = others.slice();
+        finalItems.splice(insertAt, 0, dragState.items[dragState.from]);
+        const finalIndexById = new Map(finalItems.map((item, index) => [String(item.id), index]));
+        body.querySelectorAll("tr[data-id]").forEach((row) => {
+          if (row === dragState.row) return;
+          const finalIndex = finalIndexById.get(row.dataset.id);
+          const currentIndex = dragState.indexById.get(row.dataset.id);
+          if (finalIndex === undefined || currentIndex === undefined) return;
+          const shift = (finalIndex - currentIndex) * dragState.rowHeight;
+          row.style.transform = shift ? `translateY(${shift}px)` : "";
+        });
+        dragState.finalItems = finalItems;
+      }
 
       async function load() {
-        body.innerHTML = loadingRows(config.columns.length);
+        body.innerHTML = loadingRows(rowColumnCount());
         try {
           const query = { page: state.page, per_page: config.perPage || 20, q: state.q, ...state.filters };
           if (config.query) Object.assign(query, config.query());
@@ -716,26 +924,7 @@
           const items = result.data || [];
           const meta = result.meta || {};
           count.textContent = `${meta.total ?? items.length} records`;
-          if (!items.length) {
-            body.innerHTML = emptyRow(config.columns.length, config.emptyMessage);
-          } else {
-            body.innerHTML = items
-              .map((item) => {
-                const cells = config.columns
-                  .map((column) => {
-                    const value = column.render ? column.render(item) : esc(item[column.key] ?? "—");
-                    return `<td class="${column.className || ""}">${value}</td>`;
-                  })
-                  .join("");
-                return `<tr data-id="${item.id}">${cells}<td><div class="row-actions">
-                  ${config.edit === false || !canWrite() ? "" : `<button type="button" data-action="edit" data-id="${item.id}">Edit</button>`}
-                  ${config.extraActions ? config.extraActions(item) : ""}
-                  ${config.delete === false || !canWrite() ? "" : `<button type="button" class="danger" data-action="delete" data-id="${item.id}">Delete</button>`}
-                </div></td></tr>`;
-              })
-              .join("");
-            body._items = items;
-          }
+          renderRows(items);
           pagination.innerHTML = meta.pages
             ? `<span>Page ${meta.page} of ${meta.pages} · ${meta.total} total</span>
                <div class="pagination-actions">
@@ -744,10 +933,25 @@
                </div>`
             : "";
         } catch (error) {
-          body.innerHTML = errorRow(config.columns.length, error.message || "Request failed");
+          body.innerHTML = errorRow(rowColumnCount(), error.message || "Request failed");
+          body._items = [];
           count.textContent = "";
           pagination.innerHTML = "";
         }
+      }
+
+      if (draggable) {
+        body.addEventListener("pointerdown", startPointerDrag);
+        body.addEventListener("pointermove", movePointerDrag);
+        body.addEventListener("pointerup", (event) => finishPointerDrag(event, true));
+        body.addEventListener("pointercancel", (event) => finishPointerDrag(event, false));
+        body.addEventListener("lostpointercapture", (event) => finishPointerDrag(event, false));
+        body.addEventListener("keydown", (event) => {
+          const handle = event.target.closest("[data-drag-handle]");
+          if (!handle || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
+          event.preventDefault();
+          moveByOffset(handle.closest("tr[data-id]"), event.key === "ArrowUp" ? -1 : 1);
+        });
       }
 
       $("#new-record")?.addEventListener("click", () =>
@@ -1645,12 +1849,16 @@
   ROUTES.projects = genericResource({
     title: "Projects",
     singular: "project",
-    description: "Case studies, metrics and technical detail.",
+    description: "Drag rows to set the public portfolio order. Featured projects stay above other projects.",
     endpoint: "/admin/projects",
     wide: true,
     fields: projectFields,
     formOptions: projectMediaFormOptions,
     prepareItem: (item) => ({ category_id: item.category?.id ?? null }),
+    reorder: {
+      endpoint: "/admin/projects/order",
+      successMessage: "Project order saved"
+    },
     filters: [
       { key: "status", label: "Statuses", options: STATUS_OPTIONS },
       { key: "featured", label: "Featured state", options: [{ value: "true", label: "Featured" }, { value: "false", label: "Not featured" }] }

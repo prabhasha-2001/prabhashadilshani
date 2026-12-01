@@ -45,6 +45,7 @@ from app.schemas import (
     MessageUpdateSchema,
     NotificationSchema,
     ProfileSchema,
+    ProjectReorderSchema,
     ProjectSchema,
     ResearchSchema,
     SkillCategorySchema,
@@ -112,10 +113,52 @@ def list_projects():
     featured = request.args.get("featured")
     if featured in ("true", "false"):
         query = query.filter(Project.featured.is_(featured == "true"))
-    query = apply_sort(query, Project, default="-created_at")
+    query = apply_sort(query, Project, default="-featured,display_order,id")
     page, per_page = parse_pagination(default_per_page=20)
     items, pagination = paginate_query(query, page, per_page)
     return paginated_response([project.to_dict() for project in items], pagination)
+
+
+@bp.put("/projects/order")
+@auth_required("editor")
+def reorder_projects():
+    payload = ProjectReorderSchema().load(request.get_json(silent=True) or {})
+    ordered_ids = payload["ordered_ids"]
+    if len(set(ordered_ids)) != len(ordered_ids):
+        raise ApiError("Each project can only appear once in the order")
+
+    projects = Project.query.filter(Project.is_deleted.is_(False)).with_for_update().all()
+    by_id = {project.id: project for project in projects}
+    missing_ids = [project_id for project_id in ordered_ids if project_id not in by_id]
+    if missing_ids:
+        raise NotFoundError("One or more projects could not be found")
+
+    featured_states = {by_id[project_id].featured for project_id in ordered_ids}
+    if len(featured_states) > 1:
+        raise ApiError("Featured and non-featured projects must be reordered separately")
+
+    canonical = sorted(projects, key=lambda project: (not project.featured, project.display_order, project.id))
+    slots = [project.id for project in canonical]
+    selected = set(ordered_ids)
+    positions = [index for index, project_id in enumerate(slots) if project_id in selected]
+    for position, project_id in zip(positions, ordered_ids):
+        slots[position] = project_id
+
+    try:
+        for order, project_id in enumerate(slots, start=1):
+            by_id[project_id].display_order = order
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        raise
+
+    log_activity(g.current_user.id, "project.reorder", entity_type="project",
+                 metadata={"ordered_ids": ordered_ids})
+    ordered = [by_id[project_id] for project_id in slots]
+    return success_response({
+        "items": [project.to_dict() for project in ordered],
+        "ordered_ids": ordered_ids,
+    })
 
 
 @bp.post("/projects")
