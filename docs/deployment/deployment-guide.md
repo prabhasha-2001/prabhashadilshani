@@ -92,6 +92,17 @@ FAISS_INDEX_DIR=/data/index
 media on local disk only. On hosts with ephemeral disks, mount a persistent disk or copy
 `prabhashadilshani_data` off the host regularly.
 
+Keep the `prabhashadilshani_data` volume. `docker compose restart` and
+`docker compose up -d --build` preserve it, while `docker compose down -v` destroys it.
+Never mount `/data/uploads` from a temporary directory.
+
+GitHub stores application source only. Runtime uploads, database files, backups and
+`.env` are ignored by Git and must never be committed. A static GitHub Pages deployment
+cannot receive uploads. If the hosting provider has no persistent disk, deploy a backend
+with a persistent volume or add an S3-compatible storage adapter using the existing
+`S3_*` configuration and serve images from its public URL/CDN. Until that adapter exists,
+the local-disk backend with a mounted persistent disk is required.
+
 ## 4. Render Deployment
 
 ### 4.1 MySQL
@@ -123,6 +134,11 @@ media on local disk only. On hosts with ephemeral disks, mount a persistent disk
   <script>window.PRABHASHA_API_BASE = "https://<backend>.onrender.com/api/v1";</script>
   ```
   or edit `assets/js/config.js` directly.
+- If images are served from a separate CDN or object-storage host, also set
+  `window.PRABHASHA_UPLOADS_BASE` before `config.js` loads. For example:
+  ```html
+  <script>window.PRABHASHA_UPLOADS_BASE = "https://<cdn-domain>";</script>
+  ```
 - Add the frontend domain to backend `CORS_ORIGINS`.
 
 ## 5. Production Checks

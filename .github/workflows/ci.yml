@@ -49,6 +49,9 @@ jobs:
             node --check "$file"
           done
 
+      - name: Test media URL resolution
+        run: node --test frontend/tests/*.js
+
       - name: Validate HTML references
         run: |
           test -f frontend/index.html

@@ -66,7 +66,9 @@
 
   const view = $("#view");
   const modalRoot = $("#modal-root");
-  const baseOrigin = new URL(api.API_BASE, window.location.href).origin;
+  const CERTIFICATE_CATEGORY_ADD_VALUE = "__add_new_category__";
+  const mediaUrl = window.PRABHASHA_CONFIG?.mediaUrl || ((value) => value || "");
+  const cacheBustUrl = window.PRABHASHA_CONFIG?.cacheBustUrl || mediaUrl;
   const canWrite = () => currentUser && currentUser.role !== "viewer";
   const canAdmin = () => currentUser && currentUser.role === "admin";
 
@@ -133,9 +135,7 @@
 
   /* ---------------------------------------------------------------- utils */
   function assetUrl(url) {
-    if (!url) return "";
-    if (/^https?:\/\//i.test(url) || url.startsWith("data:")) return url;
-    return `${baseOrigin}${url.startsWith("/") ? "" : "/"}${url}`;
+    return mediaUrl(url);
   }
 
   function fmtDateShort(value) {
@@ -299,21 +299,65 @@
   }
 
   /* ---------------------------------------------------------------- modal */
+  const modalStack = [];
   let modalResolve = null;
+  let modalCleanup = null;
+  let previousBodyOverflow = null;
 
   function closeModal() {
-    modalRoot.classList.remove("open");
-    modalRoot.innerHTML = "";
+    if (!modalRoot.classList.contains("open")) return;
+    const frame = modalStack.pop() || null;
+    modalRoot.replaceChildren();
+    if (modalCleanup) {
+      modalCleanup();
+      modalCleanup = null;
+    }
     if (modalResolve) {
       modalResolve(false);
       modalResolve = null;
     }
+    if (frame) {
+      modalRoot.append(...frame.nodes);
+      modalCleanup = frame.cleanup;
+      modalResolve = frame.resolve;
+      const body = modalRoot.querySelector(".modal-body");
+      if (body && frame.scrollTop !== null) body.scrollTop = frame.scrollTop;
+      if (frame.activeElement && document.contains(frame.activeElement)) {
+        frame.activeElement.focus();
+      }
+      return;
+    }
+    modalRoot.classList.remove("open");
+    if (previousBodyOverflow !== null) {
+      document.body.style.overflow = previousBodyOverflow;
+      previousBodyOverflow = null;
+    }
   }
 
-  function openModal({ title, body, submitLabel = "Save", wide = false, onSubmit, hideSubmit = false }) {
+  function openModal({
+    title, body, submitLabel = "Save", wide = false, compact = false,
+    onSubmit, hideSubmit = false, onClose
+  }) {
+    if (!modalRoot.classList.contains("open")) {
+      previousBodyOverflow = document.body.style.overflow;
+      document.body.style.overflow = "hidden";
+    }
+    if (modalRoot.childNodes.length) {
+      const activeBody = modalRoot.querySelector(".modal-body");
+      modalStack.push({
+        nodes: Array.from(modalRoot.childNodes),
+        cleanup: modalCleanup,
+        resolve: modalResolve,
+        scrollTop: activeBody ? activeBody.scrollTop : null,
+        activeElement: document.activeElement
+      });
+      modalRoot.replaceChildren();
+      modalCleanup = null;
+      modalResolve = null;
+    }
     modalRoot.innerHTML = `
       <div class="modal-backdrop" data-close></div>
-      <div class="modal ${wide ? "wide" : ""}" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+      <div class="modal ${wide ? "wide" : ""}${compact ? " compact" : ""}" role="dialog" aria-modal="true" aria-label="${esc(title)}">
         <div class="modal-head">
           <h2>${esc(title)}</h2>
           <button class="icon-btn" type="button" data-close aria-label="Close">✕</button>
@@ -330,6 +374,7 @@
         </form>
       </div>`;
     modalRoot.classList.add("open");
+    modalCleanup = typeof onClose === "function" ? onClose : null;
     const form = $("#modal-form");
     const errorBox = $("#modal-error");
     modalRoot.querySelectorAll("[data-close]").forEach((el) => el.addEventListener("click", closeModal));
@@ -359,7 +404,7 @@
   function confirmAction(message, confirmLabel = "Delete") {
     return new Promise((resolve) => {
       modalResolve = resolve;
-      const form = openModal({
+      openModal({
         title: "Confirm action",
         body: `<p class="muted">${esc(message)}</p>`,
         submitLabel: confirmLabel,
@@ -368,13 +413,6 @@
           resolve(true);
         }
       });
-      form.querySelector("[data-close]")?.addEventListener("click", () => {});
-      modalRoot.querySelectorAll("[data-close]").forEach((el) =>
-        el.addEventListener("click", () => {
-          modalResolve = null;
-          resolve(false);
-        })
-      );
     });
   }
 
@@ -401,7 +439,10 @@
             `<option value="${esc(option.value)}" ${String(option.value) === String(current ?? "") ? "selected" : ""}>${esc(option.label)}</option>`
         )
         .join("");
-      control = `<select id="${id}" name="${esc(field.name)}">${field.allowEmpty !== false ? `<option value="">—</option>` : ""}${options}</select>`;
+      const addNew = field.addNew
+        ? `<option value="${CERTIFICATE_CATEGORY_ADD_VALUE}">+ Add New Category</option>`
+        : "";
+      control = `<select id="${id}" name="${esc(field.name)}">${field.allowEmpty !== false ? `<option value="">—</option>` : ""}${options}${addNew}</select>`;
     } else if (field.type === "tags") {
       const text = Array.isArray(current) ? current.join(", ") : current || "";
       control = `<input type="text" id="${id}" name="${esc(field.name)}" value="${esc(text)}" placeholder="${esc(field.placeholder || "Comma-separated values")}" />`;
@@ -470,7 +511,7 @@
     return payload;
   }
 
-  async function resolveFieldOptions(fields) {
+  async function resolveFieldOptions(fields, values = {}) {
     const resolved = [];
     for (const field of fields) {
       const copy = { ...field };
@@ -485,28 +526,145 @@
         } catch (_error) {
           copy.options = [];
         }
+        const current = values[field.name];
+        if (current !== undefined && current !== null && current !== "") {
+          const exists = copy.options.some((option) => String(option.value) === String(current));
+          if (!exists) {
+            const related = values[field.name.replace(/_id$/, "")];
+            const label = related?.name || related?.title || `Current (${current})`;
+            copy.options.unshift({ value: current, label });
+          }
+        }
       }
       resolved.push(copy);
     }
     return resolved;
   }
 
-  async function resourceForm({ title, endpoint, fields, item, wide, after }) {
-    const resolved = await resolveFieldOptions(fields);
+  function certificateCategoryOptions(select) {
+    return Array.from(select.options)
+      .filter((option) => option.value && option.value !== CERTIFICATE_CATEGORY_ADD_VALUE)
+      .map((option) => ({ value: option.value, label: option.textContent.trim() }));
+  }
+
+  function selectCertificateCategory(select, category) {
+    const addOption = select.querySelector(`option[value="${CERTIFICATE_CATEGORY_ADD_VALUE}"]`);
+    let option = Array.from(select.options).find(
+      (entry) => entry.value && entry.value !== CERTIFICATE_CATEGORY_ADD_VALUE
+        && String(entry.value) === String(category.id)
+    );
+    if (!option) {
+      option = document.createElement("option");
+      option.value = String(category.id);
+      option.textContent = category.name;
+      select.insertBefore(option, addOption || null);
+    } else {
+      option.textContent = category.name;
+    }
+    select.value = String(category.id);
+  }
+
+  function promptNewCertificateCategory(existingOptions) {
+    return new Promise((resolve) => {
+      let created = null;
+      let settled = false;
+      const finish = (value) => {
+        if (settled) return;
+        settled = true;
+        resolve(value);
+      };
+      openModal({
+        title: "Add new category",
+        compact: true,
+        submitLabel: "Save category",
+        body: `<div class="form-field">
+          <label for="new-certificate-category-name">Category name</label>
+          <input id="new-certificate-category-name" name="name" type="text" placeholder="e.g. Artificial Intelligence" autocomplete="off" maxlength="150" />
+          <span class="hint">Saved to the admin panel and available to every certificate.</span>
+        </div>`,
+        onSubmit: async (formEl) => {
+          const input = formEl.elements.name;
+          const name = input.value.trim().replace(/\s+/g, " ");
+          if (!name) {
+            input.focus();
+            throw new Error("Enter a category name.");
+          }
+          const duplicate = existingOptions.find(
+            (option) => option.label.toLowerCase() === name.toLowerCase()
+          );
+          if (duplicate) {
+            input.focus();
+            throw new Error("A category with that name already exists.");
+          }
+          const result = await api.post("/admin/certificate-categories", { name });
+          created = result.data || null;
+          toast("Category created", "success");
+        },
+        onClose: () => finish(created)
+      });
+    });
+  }
+
+  const certificateFormOptions = {
+    onFormReady: (form) => {
+      const select = form.elements.category_id;
+      if (!select || !canWrite()) return null;
+      let previousValue = select.value;
+      let creating = false;
+      const onChange = async () => {
+        if (select.value !== CERTIFICATE_CATEGORY_ADD_VALUE) {
+          previousValue = select.value;
+          return;
+        }
+        if (creating) return;
+        creating = true;
+        select.value = previousValue;
+        try {
+          const category = await promptNewCertificateCategory(certificateCategoryOptions(select));
+          if (category && category.id != null) {
+            selectCertificateCategory(select, category);
+            previousValue = select.value;
+          }
+        } finally {
+          creating = false;
+        }
+      };
+      select.addEventListener("change", onChange);
+      return () => select.removeEventListener("change", onChange);
+    }
+  };
+
+  async function resourceForm({
+    title, endpoint, fields, item, wide, after,
+    extraBody, onFormReady, collectExtra, afterSave, onClose
+  }) {
     const values = item || {};
-    openModal({
+    const resolved = await resolveFieldOptions(fields, values);
+    const extra = typeof extraBody === "function" ? extraBody(values) : (extraBody || "");
+    let formCleanup = null;
+    const form = openModal({
       title,
       wide,
-      body: fieldsHtml(resolved, values),
+      body: `${fieldsHtml(resolved, values)}${extra}`,
       submitLabel: item ? "Save changes" : "Create",
-      onSubmit: async (form) => {
-        const payload = collectFields(resolved, form);
-        if (item && item.id) await api.put(`${endpoint}/${item.id}`, payload);
-        else await api.post(endpoint, payload);
+      onClose: () => {
+        if (formCleanup) formCleanup();
+        if (onClose) onClose();
+      },
+      onSubmit: async (formEl) => {
+        const payload = collectFields(resolved, formEl);
+        if (collectExtra) Object.assign(payload, collectExtra(formEl));
+        let saved = null;
+        if (item && item.id) saved = await api.put(`${endpoint}/${item.id}`, payload);
+        else saved = await api.post(endpoint, payload);
+        if (afterSave) await afterSave(saved ? saved.data : null, formEl, { item, endpoint });
         toast(item ? "Changes saved" : "Created successfully", "success");
         if (after) after();
       }
     });
+    const readyCleanup = onFormReady ? onFormReady(form, values) : null;
+    formCleanup = typeof readyCleanup === "function" ? readyCleanup : null;
+    return form;
   }
 
   /* ---------------------------------------------------------------- generic resource */
@@ -593,7 +751,7 @@
       }
 
       $("#new-record")?.addEventListener("click", () =>
-        resourceForm({ title: `New ${config.singular}`, endpoint: config.endpoint, fields: config.fields, wide: config.wide, after: load })
+        resourceForm({ title: `New ${config.singular}`, endpoint: config.endpoint, fields: config.fields, wide: config.wide, after: load, ...(config.formOptions || {}) })
       );
 
       let timer = null;
@@ -632,7 +790,7 @@
             detail = item;
           }
           if (config.prepareItem) detail = { ...detail, ...config.prepareItem(detail) };
-          resourceForm({ title: `Edit ${config.singular}`, endpoint: config.endpoint, fields: config.fields, item: detail, wide: config.wide, after: load });
+          resourceForm({ title: `Edit ${config.singular}`, endpoint: config.endpoint, fields: config.fields, item: detail, wide: config.wide, after: load, ...(config.formOptions || {}) });
         } else if (action.dataset.action === "delete" && item) {
           const label = item.title || item.name || item.label || `#${item.id}`;
           if (await confirmAction(`Delete “${label}”? This action cannot be undone from the dashboard.`)) {
@@ -668,7 +826,6 @@
     { name: "category_id", label: "Category", type: "select", optionsFrom: "/admin/project-categories" },
     { name: "display_order", label: "Display order", type: "number", min: 0 },
     { name: "featured", label: "Featured project", type: "checkbox" },
-    { name: "thumbnail_url", label: "Thumbnail URL", type: "url", full: true },
     { name: "github_url", label: "GitHub URL", type: "url" },
     { name: "live_url", label: "Live URL", type: "url" },
     { name: "docs_url", label: "Docs URL", type: "url" },
@@ -682,8 +839,373 @@
     { name: "future_improvements", label: "Future improvements", type: "textarea", full: true, rows: 3 },
     { name: "dataset_info", label: "Dataset information", type: "textarea", full: true, rows: 3 },
     { name: "metrics", label: "Metrics (JSON array)", type: "json", full: true, hint: '[{"name":"Accuracy","value":"94.2","unit":"%"}]' },
-    { name: "images", label: "Images (JSON array)", type: "json", full: true, hint: '[{"url":"/uploads/media/example.png","caption":"Dashboard"}]' }
+    { name: "images", label: "Legacy gallery images (JSON array)", type: "json", full: true, hint: 'Optional. Primary media is uploaded above. [{"url":"/uploads/media/example.png","caption":"Dashboard"}]' }
   ];
+
+  const PROJECT_MEDIA_IMAGE_EXTENSIONS = new Set(["jpg", "jpeg", "png", "webp"]);
+  const PROJECT_MEDIA_VIDEO_EXTENSIONS = new Set(["mp4", "webm"]);
+  const PROJECT_MEDIA_IMAGE_MIME_TYPES = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp"]);
+  const PROJECT_MEDIA_VIDEO_MIME_TYPES = new Set(["video/mp4", "video/webm"]);
+  const PROJECT_MEDIA_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+  const PROJECT_MEDIA_VIDEO_MAX_BYTES = 50 * 1024 * 1024;
+
+  function projectMediaExtension(file) {
+    const name = file?.name || "";
+    return name.includes(".") ? name.split(".").pop().toLowerCase() : "";
+  }
+
+  function projectMediaValidationError(file, expectedType) {
+    if (!file) return "Choose a file first.";
+    if (!file.size) return "The selected file is empty.";
+    const extension = projectMediaExtension(file);
+    const extensions = expectedType === "video" ? PROJECT_MEDIA_VIDEO_EXTENSIONS : PROJECT_MEDIA_IMAGE_EXTENSIONS;
+    const mimeTypes = expectedType === "video" ? PROJECT_MEDIA_VIDEO_MIME_TYPES : PROJECT_MEDIA_IMAGE_MIME_TYPES;
+    const maxBytes = expectedType === "video" ? PROJECT_MEDIA_VIDEO_MAX_BYTES : PROJECT_MEDIA_IMAGE_MAX_BYTES;
+    if (!extensions.has(extension)) {
+      return expectedType === "video" ? "Only MP4 and WebM videos are allowed." : "Only JPG, PNG and WebP images are allowed.";
+    }
+    if (file.size > maxBytes) return `${expectedType === "video" ? "Video" : "Image"} must be ${maxBytes / (1024 * 1024)} MB or smaller.`;
+    if (file.type && !mimeTypes.has(file.type)) return "The file MIME type does not match its extension.";
+    return "";
+  }
+
+  function projectMediaItems(item) {
+    const raw = Array.isArray(item?.media_items) ? item.media_items : [];
+    return raw.map((entry) => ({
+      id: entry.id,
+      url: entry.url || "",
+      type: entry.media_type || (/\.(mp4|webm)$/i.test(String(entry.url || "")) ? "video" : "image"),
+      filename: entry.filename || "Media",
+      isPrimary: Boolean(entry.is_primary)
+    }));
+  }
+
+  function projectMediaGalleryHtml(items, version, title) {
+    const images = items.filter((entry) => entry.type === "image");
+    if (!images.length) return `<span class="project-media-empty">No images uploaded for this project yet.</span>`;
+    return images
+      .map((entry) => {
+        const src = cacheBustUrl(entry.url, version);
+        return `<div class="project-media-thumb${entry.isPrimary ? " is-primary" : ""}">
+          <img src="${esc(src)}" alt="${esc(entry.filename || title || "Project image")}" loading="lazy" />
+          <span class="project-media-thumb-label">${entry.isPrimary ? "Cover image" : "Gallery image"}</span>
+          <div class="project-media-thumb-actions">
+            <button class="btn btn-ghost btn-sm" type="button" data-project-primary="${esc(entry.id)}" ${entry.isPrimary || !canWrite() ? "disabled" : ""}>${entry.isPrimary ? "Cover" : "Set cover"}</button>
+            <button class="btn btn-ghost btn-sm danger" type="button" data-project-remove="${esc(entry.id)}" ${canWrite() ? "" : "disabled"}>Remove</button>
+          </div>
+        </div>`;
+      })
+      .join("");
+  }
+
+  function projectMediaVideoHtml(items, version, title) {
+    const video = items.find((entry) => entry.type === "video");
+    if (!video) return `<span class="project-media-empty">No video uploaded for this project yet.</span>`;
+    const src = cacheBustUrl(video.url, version);
+    return `<div class="project-media-video">
+      <video src="${esc(src)}" controls muted playsinline preload="metadata" aria-label="${esc(title || "Project video")}"></video>
+      <div class="project-media-video-foot">
+        <span>${esc(video.filename)}</span>
+        <button class="btn btn-ghost btn-sm danger" type="button" data-project-remove-video="${esc(video.id)}" ${canWrite() ? "" : "disabled"}>Remove video</button>
+      </div>
+    </div>`;
+  }
+
+  function projectMediaExtraBody(item) {
+    const items = projectMediaItems(item);
+    const version = item?.updated_at || "";
+    return `<div class="form-field full project-media">
+      <label class="project-media-title">Image gallery</label>
+      <div class="project-media-gallery" id="project-media-gallery">${projectMediaGalleryHtml(items, version, item?.title)}</div>
+      <div class="project-media-upload-row">
+        <div class="project-media-file-wrap">
+          <input type="file" id="project-media-images" class="project-media-file" multiple accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" aria-label="Choose project images" ${canWrite() ? "" : "disabled"} />
+          <button class="btn btn-ghost btn-sm" type="button" id="project-media-images-choose" tabindex="-1" ${canWrite() ? "" : "disabled"}>Choose images</button>
+        </div>
+        <span class="project-media-selected" id="project-media-images-selected">No images selected</span>
+        <button class="btn btn-primary btn-sm" type="button" id="project-media-images-upload" disabled>Upload images</button>
+      </div>
+      <div class="project-media-progress" id="project-media-images-progress" hidden aria-hidden="true"><span id="project-media-images-progress-bar"></span></div>
+      <span class="project-media-status" id="project-media-images-status" role="status" aria-live="polite">JPG, PNG or WebP · 5 MB per image</span>
+      <label class="project-media-title">Project video</label>
+      <div class="project-media-video-wrap" id="project-media-video">${projectMediaVideoHtml(items, version, item?.title)}</div>
+      <div class="project-media-upload-row">
+        <div class="project-media-file-wrap">
+          <input type="file" id="project-media-video-file" class="project-media-file" accept=".mp4,.webm,video/mp4,video/webm" aria-label="Choose project video" ${canWrite() ? "" : "disabled"} />
+          <button class="btn btn-ghost btn-sm" type="button" id="project-media-video-choose" tabindex="-1" ${canWrite() ? "" : "disabled"}>Choose video</button>
+        </div>
+        <span class="project-media-selected" id="project-media-video-selected">No video selected</span>
+        <button class="btn btn-primary btn-sm" type="button" id="project-media-video-upload" disabled>Upload video</button>
+      </div>
+      <div class="project-media-progress" id="project-media-video-progress" hidden aria-hidden="true"><span id="project-media-video-progress-bar"></span></div>
+      <span class="project-media-status" id="project-media-video-status" role="status" aria-live="polite">Optional MP4 or WebM · maximum 50 MB</span>
+    </div>`;
+  }
+
+  function projectMediaOnFormReady(form, item) {
+    const state = {
+      projectId: item?.id || null,
+      version: item?.updated_at || "",
+      items: projectMediaItems(item),
+      pendingImages: [],
+      pendingVideo: null
+    };
+    form._projectMedia = state;
+    const gallery = form.querySelector("#project-media-gallery");
+    const videoWrap = form.querySelector("#project-media-video");
+    const imageInput = form.querySelector("#project-media-images");
+    const imageChoose = form.querySelector("#project-media-images-choose");
+    const imageUpload = form.querySelector("#project-media-images-upload");
+    const imageSelected = form.querySelector("#project-media-images-selected");
+    const imageStatus = form.querySelector("#project-media-images-status");
+    const imageProgress = form.querySelector("#project-media-images-progress");
+    const imageProgressBar = form.querySelector("#project-media-images-progress-bar");
+    const videoInput = form.querySelector("#project-media-video-file");
+    const videoChoose = form.querySelector("#project-media-video-choose");
+    const videoUpload = form.querySelector("#project-media-video-upload");
+    const videoSelected = form.querySelector("#project-media-video-selected");
+    const videoStatus = form.querySelector("#project-media-video-status");
+    const videoProgress = form.querySelector("#project-media-video-progress");
+    const videoProgressBar = form.querySelector("#project-media-video-progress-bar");
+
+    function setStatus(element, message, tone) {
+      element.textContent = message;
+      element.className = `project-media-status${tone ? ` ${tone}` : ""}`;
+    }
+
+    function setProgress(progress, bar, percent, visible = true) {
+      progress.hidden = !visible;
+      progress.setAttribute("aria-hidden", visible ? "false" : "true");
+      bar.style.width = `${Math.max(0, Math.min(100, percent))}%`;
+    }
+
+    function paint() {
+      gallery.innerHTML = projectMediaGalleryHtml(state.items, state.version, item?.title);
+      videoWrap.innerHTML = projectMediaVideoHtml(state.items, state.version, item?.title);
+    }
+
+    function applyProjectResponse(data) {
+      const project = data?.project || data;
+      if (project && Array.isArray(project.media_items)) {
+        state.items = projectMediaItems(project);
+        state.version = project.updated_at || state.version;
+      }
+      paint();
+    }
+
+    function clearPendingImages() {
+      state.pendingImages = [];
+      imageInput.value = "";
+      imageSelected.textContent = "No images selected";
+      imageUpload.disabled = true;
+    }
+
+    function clearPendingVideo() {
+      state.pendingVideo = null;
+      videoInput.value = "";
+      videoSelected.textContent = "No video selected";
+      videoUpload.disabled = true;
+    }
+
+    state.uploadImages = async function uploadImages(projectId = state.projectId) {
+      const files = state.pendingImages.slice();
+      if (!files.length) return;
+      const error = files.map((file) => projectMediaValidationError(file, "image")).find(Boolean);
+      if (error) {
+        setStatus(imageStatus, error, "error");
+        throw new Error(error);
+      }
+      if (!projectId) throw new Error("Save the project before uploading images.");
+      imageUpload.disabled = true;
+      setProgress(imageProgress, imageProgressBar, 0);
+      setStatus(imageStatus, `Uploading ${files.length} image${files.length === 1 ? "" : "s"}… 0%`, "");
+      const formData = new FormData();
+      files.forEach((file) => formData.append("files", file));
+      const result = await api.upload(`/admin/projects/${projectId}/media/images`, formData, {
+        auth: true,
+        onProgress: (percent) => {
+          setProgress(imageProgress, imageProgressBar, percent);
+          setStatus(imageStatus, `Uploading ${files.length} image${files.length === 1 ? "" : "s"}… ${percent}%`, "");
+        }
+      });
+      clearPendingImages();
+      applyProjectResponse(result.data);
+      setStatus(imageStatus, `Uploaded ${files.length} image${files.length === 1 ? "" : "s"} to this project.`, "success");
+      setProgress(imageProgress, imageProgressBar, 100);
+      setTimeout(() => setProgress(imageProgress, imageProgressBar, 0, false), 700);
+    };
+
+    state.uploadVideo = async function uploadVideo(projectId = state.projectId) {
+      const file = state.pendingVideo;
+      if (!file) return;
+      const error = projectMediaValidationError(file, "video");
+      if (error) {
+        setStatus(videoStatus, error, "error");
+        throw new Error(error);
+      }
+      if (!projectId) throw new Error("Save the project before uploading a video.");
+      videoUpload.disabled = true;
+      setProgress(videoProgress, videoProgressBar, 0);
+      setStatus(videoStatus, "Uploading video… 0%", "");
+      const formData = new FormData();
+      formData.append("file", file);
+      const result = await api.upload(`/admin/projects/${projectId}/media/video`, formData, {
+        auth: true,
+        onProgress: (percent) => {
+          setProgress(videoProgress, videoProgressBar, percent);
+          setStatus(videoStatus, `Uploading video… ${percent}%`, "");
+        }
+      });
+      clearPendingVideo();
+      applyProjectResponse(result.data);
+      setStatus(videoStatus, "Video uploaded to this project.", "success");
+      setProgress(videoProgress, videoProgressBar, 100);
+      setTimeout(() => setProgress(videoProgress, videoProgressBar, 0, false), 700);
+    };
+
+    imageChoose.addEventListener("click", () => imageInput.click());
+
+    imageInput.addEventListener("change", () => {
+      const files = Array.from(imageInput.files || []);
+      setProgress(imageProgress, imageProgressBar, 0, false);
+      const error = files.map((file) => projectMediaValidationError(file, "image")).find(Boolean);
+      if (error) {
+        state.pendingImages = [];
+        imageInput.value = "";
+        imageSelected.textContent = "No images selected";
+        imageUpload.disabled = true;
+        imageInput.setAttribute("aria-invalid", "true");
+        setStatus(imageStatus, error, "error");
+        return;
+      }
+      imageInput.removeAttribute("aria-invalid");
+      state.pendingImages = files;
+      imageSelected.textContent = files.length ? files.map((file) => file.name).join(", ") : "No images selected";
+      if (files.length && state.projectId && canWrite()) {
+        imageUpload.disabled = false;
+        setStatus(imageStatus, "Ready to upload images to this project.", "");
+      } else {
+        imageUpload.disabled = true;
+        setStatus(imageStatus, files.length ? "Ready to upload. Save the project to publish these images." : "JPG, PNG or WebP · 5 MB per image", "");
+      }
+    });
+
+    imageUpload.addEventListener("click", async () => {
+      try {
+        await state.uploadImages();
+      } catch (error) {
+        setProgress(imageProgress, imageProgressBar, 0, false);
+        setStatus(imageStatus, error.message || "Image upload failed", "error");
+      }
+    });
+
+    gallery.addEventListener("click", async (event) => {
+      const primaryButton = event.target.closest("[data-project-primary]");
+      if (primaryButton) {
+        if (!state.projectId) return;
+        primaryButton.disabled = true;
+        setStatus(imageStatus, "Updating cover image…", "");
+        try {
+          const result = await api.put(`/admin/projects/${state.projectId}/media/${primaryButton.dataset.projectPrimary}/primary`, {});
+          applyProjectResponse(result.data);
+          setStatus(imageStatus, "Cover image updated for this project.", "success");
+        } catch (error) {
+          paint();
+          setStatus(imageStatus, error.message || "Could not update cover image", "error");
+        }
+        return;
+      }
+      const removeButton = event.target.closest("[data-project-remove]");
+      if (removeButton) {
+        if (!state.projectId) return;
+        removeButton.disabled = true;
+        setStatus(imageStatus, "Removing image…", "");
+        try {
+          const result = await api.del(`/admin/projects/${state.projectId}/media/${removeButton.dataset.projectRemove}`);
+          applyProjectResponse(result.data);
+          setStatus(imageStatus, "Image removed from this project.", "success");
+        } catch (error) {
+          paint();
+          setStatus(imageStatus, error.message || "Could not remove image", "error");
+        }
+      }
+    });
+
+    videoChoose.addEventListener("click", () => videoInput.click());
+
+    videoInput.addEventListener("change", () => {
+      const file = videoInput.files[0];
+      setProgress(videoProgress, videoProgressBar, 0, false);
+      const error = projectMediaValidationError(file, "video");
+      if (error) {
+        state.pendingVideo = null;
+        videoInput.value = "";
+        videoSelected.textContent = "No video selected";
+        videoUpload.disabled = true;
+        videoInput.setAttribute("aria-invalid", "true");
+        setStatus(videoStatus, error, "error");
+        return;
+      }
+      videoInput.removeAttribute("aria-invalid");
+      state.pendingVideo = file;
+      videoSelected.textContent = `${file.name} · ${bytes(file.size)}`;
+      if (state.projectId && canWrite()) {
+        videoUpload.disabled = false;
+        setStatus(videoStatus, "Ready to upload video to this project.", "");
+      } else {
+        videoUpload.disabled = true;
+        setStatus(videoStatus, "Ready to upload. Save the project to publish this video.", "");
+      }
+    });
+
+    videoUpload.addEventListener("click", async () => {
+      try {
+        await state.uploadVideo();
+      } catch (error) {
+        setProgress(videoProgress, videoProgressBar, 0, false);
+        setStatus(videoStatus, error.message || "Video upload failed", "error");
+      }
+    });
+
+    videoWrap.addEventListener("click", async (event) => {
+      const removeButton = event.target.closest("[data-project-remove-video]");
+      if (!removeButton || !state.projectId) return;
+      removeButton.disabled = true;
+      setStatus(videoStatus, "Removing video…", "");
+      try {
+        const result = await api.del(`/admin/projects/${state.projectId}/media/${removeButton.dataset.projectRemoveVideo}`);
+        applyProjectResponse(result.data);
+        setStatus(videoStatus, "Video removed from this project.", "success");
+      } catch (error) {
+        paint();
+        setStatus(videoStatus, error.message || "Could not remove video", "error");
+      }
+    });
+  }
+
+  function projectMediaCollectExtra(form) {
+    const state = form._projectMedia || {};
+    const items = Array.isArray(state.items) ? state.items : [];
+    const primary = items.find((entry) => entry.type === "image" && entry.isPrimary) || null;
+    const video = items.find((entry) => entry.type === "video") || null;
+    return {
+      media_url: primary?.url || null,
+      media_type: primary ? "image" : (video ? "video" : null)
+    };
+  }
+
+  const projectMediaFormOptions = {
+    extraBody: projectMediaExtraBody,
+    onFormReady: projectMediaOnFormReady,
+    collectExtra: projectMediaCollectExtra,
+    afterSave: async (saved, form) => {
+      const state = form._projectMedia;
+      if (!state) return;
+      const projectId = saved?.id || state.projectId;
+      if (state.pendingImages.length) await state.uploadImages(projectId);
+      if (state.pendingVideo) await state.uploadVideo(projectId);
+    }
+  };
 
   const blogFields = [
     { name: "title", label: "Title", full: true },
@@ -765,7 +1287,7 @@
   const certificateFields = [
     { name: "title", label: "Title", full: true },
     { name: "issuer", label: "Issuer", full: true },
-    { name: "category_id", label: "Category", type: "select", optionsFrom: "/admin/certificate-categories" },
+    { name: "category_id", label: "Category", type: "select", optionsFrom: "/admin/certificate-categories", addNew: true },
     { name: "status", label: "Status", type: "select", options: STATUS_OPTIONS, allowEmpty: false },
     { name: "issue_date", label: "Issue date", type: "date" },
     { name: "expiry_date", label: "Expiry date", type: "date" },
@@ -896,6 +1418,7 @@
         endpoint: "/admin/projects",
         fields: projectFields,
         wide: true,
+        ...projectMediaFormOptions,
         after: () => {
           toast("Project created", "success");
         }
@@ -1126,6 +1649,7 @@
     endpoint: "/admin/projects",
     wide: true,
     fields: projectFields,
+    formOptions: projectMediaFormOptions,
     prepareItem: (item) => ({ category_id: item.category?.id ?? null }),
     filters: [
       { key: "status", label: "Statuses", options: STATUS_OPTIONS },
@@ -1251,6 +1775,7 @@
     description: "Credentials with issuer verification links.",
     endpoint: "/admin/certificates",
     fields: certificateFields,
+    formOptions: certificateFormOptions,
     prepareItem: (item) => ({ category_id: item.category?.id ?? null }),
     filters: [
       { key: "status", label: "Statuses", options: STATUS_OPTIONS },

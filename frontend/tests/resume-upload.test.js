@@ -49,10 +49,10 @@ test("resume upload styles and cache-busted assets are present", () => {
   assert.match(adminCss, /\.resume-progress\s*\{/);
   assert.match(adminCss, /\.resume-upload-status\.error/);
   assert.match(adminCss, /\.resume-upload \.btn \{ width: 100%; \}/);
-  assert.match(adminHtml, /admin\.css\?v=20261119e/);
+  assert.match(adminHtml, /admin\.css\?v=2026\d{4}[a-z]?/);
   assert.match(adminHtml, /api\.js\?v=20261119i/);
   assert.match(adminHtml, /ui\.js\?v=20261119i/);
-  assert.match(adminHtml, /admin\.js\?v=20261119k/);
+  assert.match(adminHtml, /admin\.js\?v=2026\d{4}[a-z]?/);
 
   const publicPages = [
     "index.html",

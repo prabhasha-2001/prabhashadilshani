@@ -35,6 +35,7 @@ class ResourceConfig:
     entity_type: str | None = None
     after_create: Callable | None = None
     after_update: Callable | None = None
+    prepare_payload: Callable | None = None
 
     def serialize(self, obj):
         if self.serializer:
@@ -98,6 +99,8 @@ def create_item(config: ResourceConfig):
         raise ApiError("Create is not supported for this resource", status_code=405,
                        code="method_not_allowed")
     payload = config.schema().load(request.get_json(silent=True) or {})
+    if config.prepare_payload:
+        payload = config.prepare_payload(payload)
     obj = config.model()
     _apply_columns(config, obj, payload)
     if config.slug_source is not None:
@@ -127,6 +130,8 @@ def update_item(config: ResourceConfig, item_id: int):
     if config.schema is not None:
         loaded = config.schema().load(raw, partial=True)
         payload = {key: value for key, value in loaded.items() if key in raw}
+    if config.prepare_payload:
+        payload = config.prepare_payload(payload, current_id=item_id)
 
     _apply_columns(config, obj, payload)
     if config.slug_source and payload.get(config.slug_source):

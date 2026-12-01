@@ -44,6 +44,7 @@ services:
       DB_CHARSET: utf8mb4
       DATABASE_URL: ""
       UPLOAD_DIR: /data/uploads
+      MAX_CONTENT_LENGTH_MB: "55"
       BACKUP_DIR: /data/backups
       KNOWLEDGE_DIR: /data/knowledge
       FAISS_INDEX_DIR: /data/index

@@ -28,6 +28,7 @@ from app.models.project import (
     Project,
     ProjectCategory,
     ProjectImage,
+    ProjectMedia,
     ProjectMetric,
     ProjectTechnology,
 )
@@ -73,6 +74,7 @@ __all__ = [
     "Project",
     "ProjectCategory",
     "ProjectImage",
+    "ProjectMedia",
     "ProjectMetric",
     "ProjectTechnology",
     "RefreshToken",

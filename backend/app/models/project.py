@@ -50,6 +50,8 @@ class Project(TimestampMixin, SoftDeleteMixin, db.Model):
     live_url = db.Column(db.String(500), nullable=True)
     docs_url = db.Column(db.String(500), nullable=True)
     thumbnail_url = db.Column(db.String(500), nullable=True)
+    media_url = db.Column(db.String(500), nullable=True)
+    media_type = db.Column(db.String(20), nullable=True)
     category_id = db.Column(
         db.Integer, db.ForeignKey("project_categories.id", ondelete="SET NULL"), nullable=True, index=True
     )
@@ -65,6 +67,11 @@ class Project(TimestampMixin, SoftDeleteMixin, db.Model):
     images = db.relationship(
         "ProjectImage", back_populates="project",
         cascade="all, delete-orphan", lazy="selectin", order_by="ProjectImage.display_order",
+    )
+    media_items = db.relationship(
+        "ProjectMedia", back_populates="project",
+        cascade="all, delete-orphan", lazy="selectin",
+        order_by="ProjectMedia.is_primary.desc(), ProjectMedia.display_order, ProjectMedia.id",
     )
     metrics = db.relationship(
         "ProjectMetric", back_populates="project",
@@ -84,6 +91,8 @@ class Project(TimestampMixin, SoftDeleteMixin, db.Model):
             "live_url": self.live_url,
             "docs_url": self.docs_url,
             "thumbnail_url": self.thumbnail_url,
+            "media_url": self.media_url,
+            "media_type": self.media_type,
             "category": self.category.to_dict() if self.category else None,
             "technologies": [tech.name for tech in self.technologies],
             "display_order": self.display_order,
@@ -104,6 +113,7 @@ class Project(TimestampMixin, SoftDeleteMixin, db.Model):
                     "future_improvements": self.future_improvements,
                     "dataset_info": self.dataset_info,
                     "images": [image.to_dict() for image in self.images],
+                    "media_items": [item.to_dict() for item in self.media_items],
                     "metrics": [metric.to_dict() for metric in self.metrics],
                 }
             )
@@ -148,6 +158,40 @@ class ProjectImage(db.Model):
             "url": self.url,
             "caption": self.caption,
             "display_order": self.display_order,
+        }
+
+
+class ProjectMedia(TimestampMixin, db.Model):
+    __tablename__ = "project_media"
+
+    id = db.Column(db.Integer, primary_key=True)
+    project_id = db.Column(
+        db.Integer, db.ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    media_type = db.Column(db.String(20), nullable=False, index=True)
+    url = db.Column(db.String(500), nullable=False)
+    filename = db.Column(db.String(255), nullable=False)
+    mime_type = db.Column(db.String(100), nullable=True)
+    size_bytes = db.Column(db.Integer, nullable=False, default=0)
+    checksum_sha256 = db.Column(db.String(64), nullable=True)
+    display_order = db.Column(db.Integer, nullable=False, default=0)
+    is_primary = db.Column(db.Boolean, nullable=False, default=False, index=True)
+
+    project = db.relationship("Project", back_populates="media_items")
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "project_id": self.project_id,
+            "media_type": self.media_type,
+            "url": self.url,
+            "filename": self.filename,
+            "mime_type": self.mime_type,
+            "size_bytes": self.size_bytes,
+            "display_order": self.display_order,
+            "is_primary": self.is_primary,
+            "created_at": iso(self.created_at),
+            "updated_at": iso(self.updated_at),
         }
 
 

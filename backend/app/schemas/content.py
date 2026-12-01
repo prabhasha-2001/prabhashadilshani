@@ -112,6 +112,10 @@ class ProjectSchema(Schema):
     live_url = fields.Str(allow_none=True, validate=validate.Length(max=500))
     docs_url = fields.Str(allow_none=True, validate=validate.Length(max=500))
     thumbnail_url = fields.Str(allow_none=True, validate=validate.Length(max=500))
+    media_url = fields.Str(allow_none=True, validate=validate.Length(max=500))
+    media_type = fields.Str(
+        allow_none=True, validate=validate.OneOf(["image", "video"])
+    )
     category_id = fields.Int(allow_none=True)
     display_order = fields.Int(load_default=0)
     technologies = fields.List(fields.Str(), load_default=list)

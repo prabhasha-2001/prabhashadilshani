@@ -19,6 +19,8 @@ MAGIC_SIGNATURES = {
     "gif": [b"GIF87a", b"GIF89a"],
     "webp": [b"RIFF"],
     "pdf": [b"%PDF-"],
+    "mp4": [b"ftyp"],
+    "webm": [b"\x1a\x45\xdf\xa3"],
 }
 
 
@@ -58,6 +60,10 @@ def _detect_kind(header: bytes, extension: str) -> bool:
         return False
     if extension == "webp":
         return header.startswith(b"RIFF") and header[8:12] == b"WEBP"
+    if extension == "mp4":
+        return len(header) >= 8 and header[4:8] == b"ftyp"
+    if extension == "webm":
+        return header.startswith(b"\x1a\x45\xdf\xa3") and b"webm" in header[:32]
     return any(header.startswith(sig) for sig in signatures)
 
 
@@ -93,7 +99,7 @@ def validate_upload(
             details={"allowed": sorted(allowed_mime_types)},
         )
 
-    header = file.stream.read(16)
+    header = file.stream.read(32)
     file.stream.seek(0)
     if not _detect_kind(header, extension):
         raise ApiError(

@@ -2,14 +2,17 @@
   const api = window.nexusApi;
   const ui = window.nexusUI;
   const { $, escapeHtml, formatDate, markdown, emptyState, errorState, tagList, truncate } = ui;
+  const mediaUrl = window.PRABHASHA_CONFIG?.mediaUrl || ((value) => value || "");
+  const cacheBustUrl = window.PRABHASHA_CONFIG?.cacheBustUrl || mediaUrl;
 
   const query = new URLSearchParams(window.location.search);
 
   function projectCard(project, featured = false) {
+    const media = projectCoverSource(project);
     return `
       <article class="card project-card ${featured ? "featured" : ""}">
         <a class="card-cover" href="project.html?slug=${encodeURIComponent(project.slug)}" aria-label="${escapeHtml(project.title)}">
-          ${project.thumbnail_url ? `<img src="${escapeHtml(project.thumbnail_url)}" alt="" loading="lazy" />` : `<span class="cover-glyph">${escapeHtml(ui.initials(project.title))}</span>`}
+          ${media ? projectMediaTag(media, project.title) : `<span class="cover-glyph">${escapeHtml(ui.initials(project.title))}</span>`}
           <span class="card-badge">${escapeHtml(project.project_type || project.category?.name || "Project")}</span>
         </a>
         <div class="card-body">
@@ -54,6 +57,89 @@
     } catch (_error) {
       return null;
     }
+  }
+
+  function publicMediaUrl(value, version) {
+    const resolved = cacheBustUrl(value, version);
+    return /^https?:\/\//i.test(resolved) || (resolved.startsWith("/") && !resolved.startsWith("//")) ? resolved : "";
+  }
+
+  function projectMediaItems(project) {
+    const raw = Array.isArray(project?.media_items) ? project.media_items : [];
+    return raw
+      .map((entry) => ({
+        url: publicMediaUrl(entry.url, project.updated_at),
+        type: entry.media_type || (/\.(mp4|webm)$/i.test(String(entry.url || "").split(/[?#]/)[0]) ? "video" : "image"),
+        caption: entry.filename || "",
+        isPrimary: Boolean(entry.is_primary)
+      }))
+      .filter((entry) => entry.url);
+  }
+
+  function projectCoverSource(project) {
+    const items = projectMediaItems(project);
+    if (items.length) {
+      const primary = items.find((entry) => entry.type === "image" && entry.isPrimary)
+        || items.find((entry) => entry.type === "image");
+      return primary || null;
+    }
+    const legacyUrl = project.media_url || project.thumbnail_url || project.images?.[0]?.url;
+    const url = publicMediaUrl(legacyUrl, project.updated_at);
+    if (!url) return null;
+    const isVideo = project.media_type === "video"
+      || /\.(mp4|webm)$/i.test(String(legacyUrl || "").split(/[?#]/)[0]);
+    return { url, type: isVideo ? "video" : "image", caption: "", isPrimary: true };
+  }
+
+  function projectMediaTag(media, title, controls = false) {
+    const label = escapeHtml(title || "Project media");
+    const tracking = `data-project-media data-media-title="${label}"`;
+    if (media.type === "video") {
+      return `<video class="project-cover-media" src="${escapeHtml(media.url)}" ${controls ? "controls " : ""}muted playsinline preload="metadata" ${tracking} aria-label="${label}"></video>`;
+    }
+    return `<img class="project-cover-media" src="${escapeHtml(media.url)}" alt="${label}" loading="lazy" ${tracking} />`;
+  }
+
+  function projectMediaBlock(project) {
+    const media = projectCoverSource(project);
+    if (!media) return "";
+    return `<section class="project-detail-media" aria-label="Project media">${projectMediaTag(media, project.title, true)}</section>`;
+  }
+
+  function projectGalleryHtml(project) {
+    const items = projectMediaItems(project).filter((entry) => entry.type === "image");
+    if (items.length) {
+      return `<section class="gallery">${items
+        .map((image, index) => `<figure><img src="${escapeHtml(image.url)}" alt="${escapeHtml(image.caption || project.title)}" loading="lazy" data-project-media data-media-title="${escapeHtml(project.title)}" /><figcaption>${escapeHtml(image.caption || (image.isPrimary ? "Cover image" : `Project image ${index + 1}`))}</figcaption></figure>`)
+        .join("")}</section>`;
+    }
+    const legacy = Array.isArray(project?.images) ? project.images : [];
+    if (!legacy.length) return "";
+    return `<section class="gallery">${legacy
+      .map((image) => `<figure><img src="${escapeHtml(publicMediaUrl(image.url, project.updated_at))}" alt="${escapeHtml(image.caption || project.title)}" loading="lazy" data-project-media data-media-title="${escapeHtml(project.title)}" /><figcaption>${escapeHtml(image.caption || "")}</figcaption></figure>`)
+      .join("")}</section>`;
+  }
+
+  function projectVideoHtml(project) {
+    const items = projectMediaItems(project);
+    let video = items.find((entry) => entry.type === "video");
+    if (!video && !items.length && project?.media_type === "video") {
+      const url = publicMediaUrl(project.media_url, project.updated_at);
+      if (url) video = { url, caption: "" };
+    }
+    if (!video) return "";
+    return `<section class="project-video card"><video class="project-detail-video" src="${escapeHtml(video.url)}" controls muted playsinline preload="metadata" data-project-media data-media-title="${escapeHtml(project.title)}" aria-label="${escapeHtml(project.title)} video"></video>${video.caption ? `<p class="muted small">${escapeHtml(video.caption)}</p>` : ""}</section>`;
+  }
+
+  function bindProjectMediaFallbacks(root) {
+    root.querySelectorAll("[data-project-media]").forEach((element) => {
+      element.addEventListener("error", () => {
+        const glyph = document.createElement("span");
+        glyph.className = "cover-glyph";
+        glyph.textContent = ui.initials(element.dataset.mediaTitle || "Project");
+        element.replaceWith(glyph);
+      }, { once: true });
+    });
   }
 
   async function renderHome(profile) {
@@ -218,6 +304,7 @@
       grid.innerHTML = filtered.length
         ? filtered.map((project) => projectCard(project)).join("")
         : emptyState("No matching projects", "Try a different search term or category.");
+      bindProjectMediaFallbacks(grid);
     };
     search.addEventListener("input", paint);
     filter.addEventListener("change", paint);
@@ -258,14 +345,17 @@
             <span class="muted small">${project.views || 0} views · published ${formatDate(project.published_at)}</span>
           </div>
         </header>
+        ${projectMediaBlock(project)}
         ${metricGrid(project.metrics)}
         ${project.description ? `<section class="prose card"><h2>Overview</h2>${markdown(project.description)}</section>` : ""}
         ${sections.length ? `<div class="detail-grid">${sections.map(([title, value]) => `<section class="card prose"><h2>${escapeHtml(title)}</h2>${markdown(value)}</section>`).join("")}</div>` : ""}
-        ${(project.images || []).length ? `<section class="gallery">${project.images.map((image) => `<figure><img src="${escapeHtml(image.url)}" alt="${escapeHtml(image.caption || project.title)}" loading="lazy" /><figcaption>${escapeHtml(image.caption || "")}</figcaption></figure>`).join("")}</section>` : ""}
+        ${projectGalleryHtml(project)}
+        ${projectVideoHtml(project)}
         <section class="related">
           <div class="section-head"><h2>More case studies</h2><a class="text-link" href="projects.html">Browse all →</a></div>
           <div class="grid grid-3">${related.filter((item) => item.slug !== project.slug).slice(0, 3).map((item) => projectCard(item)).join("")}</div>
         </section>`;
+      bindProjectMediaFallbacks(root);
       ui.trackEvent("project_view", { content_type: "project", content_id: project.id, page_type: "project" });
     } catch (error) {
       errorState(root, error.message || "This project could not be loaded.", () => window.location.reload());

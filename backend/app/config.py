@@ -128,7 +128,7 @@ class Config:
 
     # ---- Uploads ----
     UPLOAD_DIR = env_path("UPLOAD_DIR", BASE_DIR / "uploads")
-    MAX_CONTENT_LENGTH = env_int("MAX_CONTENT_LENGTH_MB", 25) * 1024 * 1024
+    MAX_CONTENT_LENGTH = env_int("MAX_CONTENT_LENGTH_MB", 55) * 1024 * 1024
     ALLOWED_IMAGE_EXTENSIONS = {"png", "jpg", "jpeg", "webp", "gif"}
     ALLOWED_DOCUMENT_EXTENSIONS = {"pdf"}
     MEDIA_STORAGE_BACKEND = os.getenv("MEDIA_STORAGE_BACKEND", "local")

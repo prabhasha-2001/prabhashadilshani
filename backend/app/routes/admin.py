@@ -56,6 +56,7 @@ from app.schemas import (
 from app.automation import client as automation_client
 from app.services import admin_crud, notification_service
 from app.services.admin_crud import ResourceConfig
+from app.services.certificate_categories import prepare_certificate_category_payload
 from app.utils.errors import ApiError, ConflictError, NotFoundError
 from app.utils.pagination import apply_sort, paginate_query, parse_pagination
 from app.utils.responses import paginated_response, success_response
@@ -200,7 +201,7 @@ def _apply_project_scalars(project: Project, payload: dict) -> None:
         "short_description", "description", "problem_statement", "solution", "architecture",
         "implementation", "challenges", "future_improvements", "dataset_info", "status",
         "project_type", "featured", "github_url", "live_url", "docs_url", "thumbnail_url",
-        "category_id", "display_order",
+        "media_url", "media_type", "category_id", "display_order",
     }
     for key in scalar_fields:
         if key in payload:
@@ -722,11 +723,42 @@ _register_generic("project-categories", ResourceConfig(
     search_fields=["name"], slug_source="name",
     default_sort="display_order", entity_type="project_category",
 ))
-_register_generic("certificate-categories", ResourceConfig(
+CERTIFICATE_CATEGORY_CONFIG = ResourceConfig(
     model=CertificateCategory, schema=CertificateCategorySchema,
-    search_fields=["name"], slug_source="name",
+    resource="certificate-categories", search_fields=["name"], slug_source="name",
     default_sort="name", entity_type="certificate_category",
-))
+    prepare_payload=prepare_certificate_category_payload,
+)
+
+
+@bp.get("/certificate-categories")
+@auth_required()
+def list_certificate_categories():
+    return admin_crud.list_items(CERTIFICATE_CATEGORY_CONFIG)
+
+
+@bp.post("/certificate-categories")
+@auth_required("editor")
+def create_certificate_category():
+    return admin_crud.create_item(CERTIFICATE_CATEGORY_CONFIG)
+
+
+@bp.get("/certificate-categories/<int:category_id>")
+@auth_required()
+def get_certificate_category(category_id):
+    return success_response(admin_crud.get_item(CERTIFICATE_CATEGORY_CONFIG, category_id))
+
+
+@bp.put("/certificate-categories/<int:category_id>")
+@auth_required("editor")
+def update_certificate_category(category_id):
+    return admin_crud.update_item(CERTIFICATE_CATEGORY_CONFIG, category_id)
+
+
+@bp.delete("/certificate-categories/<int:category_id>")
+@auth_required("editor")
+def delete_certificate_category(category_id):
+    return admin_crud.delete_item(CERTIFICATE_CATEGORY_CONFIG, category_id)
 _register_generic("certificates", ResourceConfig(
     model=Certificate, schema=CertificateSchema, soft_delete=True,
     search_fields=["title", "issuer"], slug_source=None,
