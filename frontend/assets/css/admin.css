@@ -234,7 +234,41 @@
 .fieldset { border: 1px solid var(--line); border-radius: 12px; padding: 1rem; margin: 0.2rem 0 0; }
 .fieldset legend { padding: 0 0.4rem; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.12em; color: var(--muted); }
 .profile-form .field-grid { gap: 1rem; }
+.avatar-upload { display: flex; flex-wrap: wrap; align-items: center; gap: 0.55rem; margin-top: 0.15rem; }
+.avatar-upload-preview { width: 52px; height: 52px; border-radius: 50%; border: 1px solid var(--line-strong); background: var(--bg-soft); display: grid; place-items: center; overflow: hidden; color: var(--accent); font-weight: 700; font-size: 0.85rem; }
+.avatar-upload-preview img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.avatar-file-input { max-width: 100%; font-size: 0.72rem; color: var(--muted); }
+.avatar-file-input::file-selector-button { margin-right: 0.5rem; padding: 0.32rem 0.55rem; border-radius: 7px; border: 1px solid var(--line-strong); background: var(--panel-2); color: var(--text); cursor: pointer; }
+.avatar-upload-status { flex-basis: 100%; font-size: 0.7rem; color: var(--muted); }
+.avatar-upload-status.success { color: var(--accent); }
+.avatar-upload-status.error { color: var(--danger); }
+.resume-upload { padding: 0.75rem; border: 1px dashed var(--line-strong); border-radius: 10px; background: var(--bg-soft); }
+.resume-section-title { color: var(--text) !important; font-size: 0.85rem !important; font-weight: 700 !important; letter-spacing: 0.01em; }
+.resume-upload-current { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; font-size: 0.72rem; color: var(--muted); word-break: break-all; }
+.resume-file-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; }
+.resume-file-wrap { position: relative; display: inline-flex; flex: 0 0 auto; }
+.resume-file-input { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.resume-file-input:focus-visible + .btn { outline: 2px solid var(--accent); outline-offset: 2px; }
+.resume-selected-name { font-size: 0.72rem; color: var(--muted); word-break: break-all; }
+.resume-action-row { display: flex; flex-wrap: wrap; gap: 0.45rem; }
+.resume-progress { width: 100%; height: 6px; border-radius: 99px; border: 1px solid var(--line); background: var(--panel-2); overflow: hidden; }
+.resume-progress[hidden] { display: none; }
+.resume-progress span { display: block; height: 100%; width: 0; border-radius: inherit; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width 0.16s ease; }
+.resume-upload-status { flex-basis: 100%; font-size: 0.7rem; color: var(--muted); }
+.resume-upload-status.success { color: var(--accent); }
+.resume-upload-status.error { color: var(--danger); }
 .project-media { padding: 0.8rem; border: 1px dashed var(--line-strong); border-radius: 10px; background: var(--bg-soft); }
+.research-paper-upload { padding: 0.8rem; border: 1px dashed var(--line-strong); border-radius: 10px; background: var(--bg-soft); }
+.research-paper-current { flex: 1 1 220px; min-width: 0; }
+.research-paper-file {
+  display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.45rem 0.7rem;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--text); font-size: 0.78rem;
+}
+.research-paper-file span {
+  display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 8px;
+  background: rgba(255, 123, 138, 0.12); border: 1px solid rgba(255, 123, 138, 0.3); color: var(--danger);
+  font-size: 0.62rem; font-weight: 800; letter-spacing: 0.04em;
+}
 .project-media-title { color: var(--text) !important; font-size: 0.85rem !important; font-weight: 700 !important; letter-spacing: 0.01em; margin-top: 0.5rem !important; }
 .project-media-title:first-child { margin-top: 0 !important; }
 .project-media-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 0.6rem; margin: 0.5rem 0 0.7rem; }
@@ -262,6 +296,37 @@
 .project-media-status { flex-basis: 100%; font-size: 0.7rem; color: var(--muted); }
 .project-media-status.success { color: var(--accent); }
 .project-media-status.error { color: var(--danger); }
+/* ---------- Certificate uploads ---------- */
+.certificate-uploads { padding: 0.8rem; border: 1px dashed var(--line-strong); border-radius: 10px; background: var(--bg-soft); }
+.certificate-upload-title { color: var(--text) !important; font-size: 0.85rem !important; font-weight: 700 !important; letter-spacing: 0.01em; margin-top: 0.5rem !important; display: block; }
+.certificate-upload-title:first-child { margin-top: 0 !important; }
+.certificate-upload-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0.9rem; margin-top: 0.5rem; }
+.certificate-upload { display: flex; flex-direction: column; gap: 0.5rem; }
+.certificate-upload-current { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; font-size: 0.72rem; color: var(--muted); word-break: break-all; min-height: 2.6rem; }
+.certificate-file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.certificate-image-preview { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 120px; height: 90px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); overflow: hidden; flex-shrink: 0; }
+.certificate-image-preview img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.certificate-image-remove { position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line); background: rgba(3, 8, 18, 0.8); color: #fff; font-size: 0.85rem; line-height: 1; cursor: pointer; display: grid; place-items: center; }
+.certificate-image-remove:disabled { opacity: 0.4; cursor: not-allowed; }
+.certificate-dropzone { border: 1px dashed var(--line-strong); border-radius: 10px; padding: 1rem; text-align: center; color: var(--muted); font-size: 0.78rem; cursor: pointer; transition: border-color 0.2s, background 0.2s; display: flex; flex-direction: column; align-items: center; gap: 0.3rem; }
+.certificate-dropzone:hover, .certificate-dropzone.drag { border-color: var(--accent); background: rgba(70, 226, 178, 0.05); }
+.certificate-file-input { position: absolute; inset: 0; z-index: 2; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.certificate-browse { color: var(--accent); text-decoration: underline; font-size: 0.78rem; cursor: pointer; }
+.certificate-browse:disabled { cursor: not-allowed; text-decoration: none; color: var(--muted); }
+.certificate-upload-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.certificate-selected-name { flex: 1 1 160px; min-width: 0; font-size: 0.72rem; color: var(--muted); word-break: break-all; }
+.certificate-pdf-file { display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.45rem 0.7rem; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--text); font-size: 0.78rem; }
+.certificate-pdf-file span { display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 8px; background: rgba(255, 123, 138, 0.12); border: 1px solid rgba(255, 123, 138, 0.3); color: var(--danger); font-size: 0.62rem; font-weight: 800; }
+.certificate-progress { width: 100%; height: 6px; margin-top: 0.6rem; border-radius: 99px; border: 1px solid var(--line); background: var(--panel-2); overflow: hidden; }
+.certificate-progress[hidden] { display: none; }
+.certificate-progress span { display: block; height: 100%; width: 0; border-radius: inherit; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width 0.16s ease; }
+.certificate-upload-status { flex-basis: 100%; font-size: 0.7rem; color: var(--muted); }
+.certificate-upload-status.success { color: var(--accent); }
+.certificate-upload-status.error { color: var(--danger); }
+@media (max-width: 640px) {
+  .certificate-upload-grid { grid-template-columns: 1fr; }
+  .certificate-upload-row, .certificate-dropzone, .certificate-file-wrap, .certificate-upload .btn { width: 100%; }
+}
 
 /* ---------- Modal ---------- */
 .modal-root { position: fixed; inset: 0; z-index: 200; display: none; overflow-y: auto; }
@@ -360,21 +425,6 @@
 .kv dd { margin: 0; word-break: break-word; }
 .mono { font-family: ui-monospace, "Cascadia Code", monospace; font-size: 0.78rem; }
 .chip-set { display: flex; flex-wrap: wrap; gap: 0.35rem; }
-.resume-upload { padding: 0.75rem; border: 1px dashed var(--line-strong); border-radius: 10px; background: var(--bg-soft); }
-.resume-section-title { color: var(--text) !important; font-size: 0.85rem !important; font-weight: 700 !important; letter-spacing: 0.01em; }
-.resume-upload-current { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; font-size: 0.72rem; color: var(--muted); word-break: break-all; }
-.resume-file-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; }
-.resume-file-wrap { position: relative; display: inline-flex; flex: 0 0 auto; }
-.resume-file-input { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
-.resume-file-input:focus-visible + .btn { outline: 2px solid var(--accent); outline-offset: 2px; }
-.resume-selected-name { font-size: 0.72rem; color: var(--muted); word-break: break-all; }
-.resume-action-row { display: flex; flex-wrap: wrap; gap: 0.45rem; }
-.resume-progress { width: 100%; height: 6px; border-radius: 99px; border: 1px solid var(--line); background: var(--panel-2); overflow: hidden; }
-.resume-progress[hidden] { display: none; }
-.resume-progress span { display: block; height: 100%; width: 0; border-radius: inherit; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width 0.16s ease; }
-.resume-upload-status { flex-basis: 100%; font-size: 0.7rem; color: var(--muted); }
-.resume-upload-status.success { color: var(--accent); }
-.resume-upload-status.error { color: var(--danger); }
 
 @media (max-width: 1050px) {
   .split { grid-template-columns: 1fr; }
@@ -414,6 +464,7 @@
   .project-media-video { max-width: 100%; }
   .project-media-file-wrap, .project-media-upload-row .btn { width: 100%; }
   .project-media-selected { flex-basis: 100%; }
+  .research-paper-current, .research-paper-upload .project-media-file-wrap, .research-paper-upload .btn { width: 100%; }
   .bars { gap: 2px; height: 110px; }
   .source-row .source-bar { max-width: 42px; }
   .activity-list time { font-size: 0.62rem; }

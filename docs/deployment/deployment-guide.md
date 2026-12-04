@@ -133,7 +133,9 @@ the local-disk backend with a mounted persistent disk is required.
   ```html
   <script>window.PRABHASHA_API_BASE = "https://<backend>.onrender.com/api/v1";</script>
   ```
-  or edit `assets/js/config.js` directly.
+  or edit `assets/js/config.js` directly. The avatar renderer rewrites stored
+  `/uploads/media/...` URLs to this backend origin, so images work even when the
+  frontend is hosted on another domain.
 - If images are served from a separate CDN or object-storage host, also set
   `window.PRABHASHA_UPLOADS_BASE` before `config.js` loads. For example:
   ```html
@@ -229,6 +231,7 @@ Add deployment secrets in the hosting provider, never in the workflow file.
 | `Can't connect to MySQL server on '...@db'` / bad hostname | password with special chars interpolated into URL | use `DB_*` components / Compose `MYSQL_*` (app builds URL via `SQLAlchemy URL.create()`); avoid raw unescaped `DATABASE_URL` with `@:/` in password |
 | 502 from Nginx | backend not healthy | check `docker compose logs backend` and `/api/v1/health` |
 | Uploads lost after deploy | ephemeral disk | mount persistent disk; keep `prabhashadilshani_data` |
+| Avatar missing on a separate static frontend | `/uploads/...` resolved against the frontend origin | set `window.PRABHASHA_API_BASE` (and `window.PRABHASHA_UPLOADS_BASE` for a CDN) before `config.js`; confirm `/uploads/*` reaches the backend |
 | AI answers generic | no LLM key | set `GROQ_API_KEY` or `OPENROUTER_API_KEY` |
 | AI retrieval is keyword-based | no embedding model | install `requirements-ai.txt` and rebuild index |
 | GitHub data stale | cache TTL | `POST /api/v1/admin/github/refresh` |

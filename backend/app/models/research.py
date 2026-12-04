@@ -16,6 +16,7 @@ class ResearchProject(TimestampMixin, SoftDeleteMixin, db.Model):
     status = db.Column(db.String(20), nullable=False, default="draft", index=True)
     publication_status = db.Column(db.String(100), nullable=True)
     paper_url = db.Column(db.String(500), nullable=True)
+    paper_filename = db.Column(db.String(255), nullable=True)
     dataset_url = db.Column(db.String(500), nullable=True)
     sample_size = db.Column(db.String(50), nullable=True)
     institutions_count = db.Column(db.String(50), nullable=True)
@@ -45,6 +46,7 @@ class ResearchProject(TimestampMixin, SoftDeleteMixin, db.Model):
                 {
                     "methodology": self.methodology,
                     "paper_url": self.paper_url,
+                    "paper_filename": self.paper_filename,
                     "dataset_url": self.dataset_url,
                     "notes": self.notes,
                     "metrics": [metric.to_dict() for metric in self.metrics],

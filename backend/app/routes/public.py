@@ -1,7 +1,10 @@
 """Public portfolio read/action routes."""
 from __future__ import annotations
 
-from flask import Blueprint, current_app, request
+from pathlib import Path
+import re
+
+from flask import Blueprint, current_app, redirect, request, send_from_directory
 from sqlalchemy import extract, or_
 
 from app.extensions import db, limiter
@@ -183,6 +186,109 @@ def certificate_detail(certificate_id):
     return success_response(certificate.to_dict(detail=True))
 
 
+@bp.get("/certificates/<int:certificate_id>/image")
+def certificate_image(certificate_id):
+    certificate = _published_certificate_or_404(certificate_id)
+    if not certificate.image_url:
+        raise NotFoundError("Certificate image not found")
+
+    image_path = _certificate_file_path(certificate.image_url)
+    if image_path is None or not image_path.is_file():
+        raise NotFoundError("Certificate image not found")
+
+    extension = image_path.name.rsplit(".", 1)[-1].lower() if "." in image_path.name else ""
+    mimetype = {
+        "png": "image/png",
+        "jpg": "image/jpeg",
+        "jpeg": "image/jpeg",
+        "webp": "image/webp",
+    }.get(extension, "image/png")
+
+    return send_from_directory(
+        str(image_path.parent),
+        image_path.name,
+        mimetype=mimetype,
+        max_age=0,
+    )
+
+
+@bp.get("/certificates/<int:certificate_id>/pdf")
+def certificate_pdf_view(certificate_id):
+    certificate = _published_certificate_or_404(certificate_id)
+    if not certificate.file_url:
+        raise NotFoundError("Certificate PDF not found")
+
+    # Preserve compatibility with existing external file URL records.
+    if not certificate.file_url.startswith("/uploads/certificates/"):
+        return redirect(certificate.file_url, code=302)
+
+    pdf_path = _certificate_file_path(certificate.file_url)
+    if pdf_path is None or not pdf_path.is_file():
+        raise NotFoundError("Certificate PDF not found")
+
+    return send_from_directory(
+        str(pdf_path.parent),
+        pdf_path.name,
+        mimetype="application/pdf",
+        max_age=0,
+    )
+
+
+@bp.get("/certificates/<int:certificate_id>/pdf/download")
+def certificate_pdf_download(certificate_id):
+    certificate = _published_certificate_or_404(certificate_id)
+    if not certificate.file_url:
+        raise NotFoundError("Certificate PDF not found")
+
+    # Preserve compatibility with existing external file URL records.
+    if not certificate.file_url.startswith("/uploads/certificates/"):
+        return redirect(certificate.file_url, code=302)
+
+    pdf_path = _certificate_file_path(certificate.file_url)
+    if pdf_path is None or not pdf_path.is_file():
+        raise NotFoundError("Certificate PDF not found")
+
+    return send_from_directory(
+        str(pdf_path.parent),
+        pdf_path.name,
+        as_attachment=True,
+        download_name=_certificate_download_name(certificate),
+        mimetype="application/pdf",
+        max_age=0,
+    )
+
+
+def _published_certificate_or_404(certificate_id: int) -> Certificate:
+    certificate = db.session.get(Certificate, certificate_id)
+    if (
+        certificate is None
+        or certificate.is_deleted
+        or certificate.status != "published"
+    ):
+        raise NotFoundError("Certificate not found")
+    return certificate
+
+
+def _certificate_file_path(url: str | None) -> Path | None:
+    if not url or not url.startswith("/uploads/certificates/"):
+        return None
+    relative = url.replace("/uploads/", "", 1)
+    filename = relative.rsplit("/", 1)[-1]
+    if not filename or filename in {".", ".."} or "/" in filename or "\\" in filename:
+        return None
+    upload_dir = Path(current_app.config["UPLOAD_DIR"]).resolve()
+    target = (upload_dir / relative).resolve()
+    if upload_dir not in target.parents:
+        return None
+    return target
+
+
+def _certificate_download_name(certificate: Certificate) -> str:
+    base = re.sub(r"[^A-Za-z0-9]+", "-", certificate.file_filename or certificate.title or "certificate").strip("-").lower()
+    base = base[:80].rstrip("-") or "certificate"
+    return f"{base}.pdf"
+
+
 # ---------------------------------------------------------------- research
 @bp.get("/research")
 def list_research():
@@ -198,6 +304,45 @@ def research_detail(slug):
     if research is None or research.status != "published":
         raise NotFoundError("Research project not found")
     return success_response(research.to_dict(detail=True))
+
+
+@bp.get("/research/<slug>/paper/download")
+def download_research_paper(slug):
+    research = ResearchProject.query.filter_by(slug=slug, is_deleted=False).first()
+    if research is None or research.status != "published" or not research.paper_url:
+        raise NotFoundError("Research paper not found")
+
+    paper_path = _research_paper_path(research.paper_url)
+    if paper_path is None or not paper_path.is_file():
+        raise NotFoundError("Research paper not found")
+
+    return send_from_directory(
+        str(paper_path.parent),
+        paper_path.name,
+        as_attachment=True,
+        download_name=_research_paper_download_name(research),
+        mimetype="application/pdf",
+        max_age=0,
+    )
+
+
+def _research_paper_path(url: str | None) -> Path | None:
+    if not url or not url.startswith("/uploads/research-papers/"):
+        return None
+    filename = url.rsplit("/", 1)[-1]
+    if not filename or filename in {".", ".."} or "/" in filename or "\\" in filename:
+        return None
+    upload_dir = Path(current_app.config["UPLOAD_DIR"]).resolve()
+    target = (upload_dir / "research-papers" / filename).resolve()
+    if upload_dir not in target.parents:
+        return None
+    return target
+
+
+def _research_paper_download_name(research: ResearchProject) -> str:
+    base = re.sub(r"[^A-Za-z0-9]+", "-", research.title or "research-paper").strip("-").lower()
+    base = base[:80].rstrip("-") or "research-paper"
+    return f"{base}.pdf"
 
 
 # ---------------------------------------------------------------- blog

@@ -40,7 +40,11 @@ class Certificate(TimestampMixin, SoftDeleteMixin, db.Model):
     verification_url = db.Column(db.String(500), nullable=True)
     description = db.Column(db.Text, nullable=True)
     image_url = db.Column(db.String(500), nullable=True)
+    image_filename = db.Column(db.String(255), nullable=True)
+    image_size_bytes = db.Column(db.Integer, nullable=True)
     file_url = db.Column(db.String(500), nullable=True)
+    file_filename = db.Column(db.String(255), nullable=True)
+    file_size_bytes = db.Column(db.Integer, nullable=True)
     file_type = db.Column(db.String(20), nullable=True)
     featured = db.Column(db.Boolean, nullable=False, default=False, index=True)
     status = db.Column(db.String(20), nullable=False, default="published", index=True)
@@ -60,7 +64,11 @@ class Certificate(TimestampMixin, SoftDeleteMixin, db.Model):
             "verification_url": self.verification_url,
             "description": self.description,
             "image_url": self.image_url,
+            "image_filename": self.image_filename,
+            "image_size_bytes": self.image_size_bytes,
             "file_url": self.file_url,
+            "file_filename": self.file_filename,
+            "file_size_bytes": self.file_size_bytes,
             "file_type": self.file_type,
             "featured": self.featured,
             "status": self.status,

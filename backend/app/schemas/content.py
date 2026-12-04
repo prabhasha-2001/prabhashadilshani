@@ -163,6 +163,7 @@ class ResearchSchema(Schema):
     )
     publication_status = fields.Str(allow_none=True)
     paper_url = fields.Str(allow_none=True, validate=validate.Length(max=500))
+    paper_filename = fields.Str(allow_none=True, validate=validate.Length(max=255))
     dataset_url = fields.Str(allow_none=True, validate=validate.Length(max=500))
     sample_size = fields.Str(allow_none=True)
     institutions_count = fields.Str(allow_none=True)

@@ -381,7 +381,7 @@
     initTheme();
     let profile = null;
     try {
-      const result = await api.get("/profile");
+      const result = await api.get("/profile", { cache: "no-store" });
       profile = result.data;
     } catch (_error) {
       profile = fallback;

@@ -460,6 +460,7 @@
     return `<div class="form-field${full}">
       <label for="${id}">${esc(field.label)}</label>
       ${control}
+      ${field.extra || ""}
       ${field.hint ? `<span class="hint">${esc(field.hint)}</span>` : ""}
     </div>`;
   }
@@ -605,32 +606,417 @@
     });
   }
 
-  const certificateFormOptions = {
-    onFormReady: (form) => {
-      const select = form.elements.category_id;
-      if (!select || !canWrite()) return null;
-      let previousValue = select.value;
-      let creating = false;
-      const onChange = async () => {
-        if (select.value !== CERTIFICATE_CATEGORY_ADD_VALUE) {
-          previousValue = select.value;
-          return;
+  function certificateImageFilename(item) {
+    if (!item) return "";
+    if (item.image_filename) return item.image_filename;
+    const url = item.image_url || "";
+    return url ? url.split("/").pop() : "";
+  }
+
+  function certificatePdfFilename(item) {
+    if (!item) return "";
+    if (item.file_filename) return item.file_filename;
+    const url = item.file_url || "";
+    return url ? url.split("/").pop() : "";
+  }
+
+  function certificateImageValidationError(file) {
+    if (!file) return "Choose a file first.";
+    if (!file.size) return "The selected file is empty.";
+    const extension = file.name.includes(".") ? file.name.split(".").pop().toLowerCase() : "";
+    const maxBytes = 5 * 1024 * 1024;
+    const mimeTypes = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp"]);
+    if (!new Set(["jpg", "jpeg", "png", "webp"]).has(extension)) {
+      return "Only JPG, JPEG, PNG and WebP images are allowed.";
+    }
+    if (file.size > maxBytes) return "Image must be 5 MB or smaller.";
+    if (file.type && !mimeTypes.has(file.type)) return "The file MIME type does not match its extension.";
+    return "";
+  }
+
+  function certificatePdfValidationError(file) {
+    if (!file) return "Choose a file first.";
+    if (!file.size) return "The selected file is empty.";
+    const extension = file.name.includes(".") ? file.name.split(".").pop().toLowerCase() : "";
+    const maxBytes = 10 * 1024 * 1024;
+    if (extension !== "pdf") return "Only PDF files are allowed.";
+    if (file.size > maxBytes) return "PDF must be 10 MB or smaller.";
+    if (file.type && file.type !== "application/pdf" && file.type !== "application/x-pdf") {
+      return "The file MIME type does not match its extension.";
+    }
+    return "";
+  }
+
+  function certificateUploadsExtraBody(item) {
+    const imageUrl = item?.image_url || "";
+    const pdfUrl = item?.file_url || "";
+    const hasImage = Boolean(imageUrl);
+    const hasPdf = Boolean(pdfUrl);
+    const imageFilename = certificateImageFilename(item);
+    const pdfFilename = certificatePdfFilename(item);
+    const imageSrc = cacheBustUrl(imageUrl, item?.updated_at);
+    return `<div class="form-field full certificate-uploads">
+      <div class="certificate-upload-grid">
+        <div class="certificate-upload image">
+          <label class="certificate-upload-title">Certificate Image</label>
+          <div class="certificate-upload-current" id="certificate-image-current">
+            ${hasImage
+              ? `<div class="certificate-image-preview">
+                   <img src="${esc(imageSrc)}" alt="${esc(item?.title || "Certificate image")}" loading="lazy" />
+                   <button class="certificate-image-remove" type="button" title="Remove image" aria-label="Remove image" ${canWrite() ? "" : "disabled"}>✕</button>
+                 </div>
+                 <span class="certificate-file-name">${esc(imageFilename)}</span>`
+              : `<span class="project-media-empty">No certificate image uploaded yet.</span>`}
+          </div>
+          <div class="certificate-upload-row">
+            <div class="certificate-dropzone" id="certificate-image-dropzone">
+              <input type="file" id="certificate-image-file" class="certificate-file-input" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" aria-label="Choose certificate image" ${canWrite() ? "" : "disabled"} />
+              <span class="certificate-dropzone-label">Drag and drop an image or <span class="certificate-browse">browse files</span></span>
+            </div>
+            <button class="btn btn-ghost btn-sm" type="button" id="certificate-image-choose" tabindex="-1" ${canWrite() ? "" : "disabled"}>Choose image</button>
+          </div>
+          <span class="certificate-selected-name" id="certificate-image-selected">No image selected</span>
+          <button class="btn btn-primary btn-sm" type="button" id="certificate-image-upload" disabled>Upload image</button>
+          ${hasImage && canWrite() ? `<button class="btn btn-ghost btn-sm danger" type="button" id="certificate-image-remove">Remove image</button>` : ""}
+        </div>
+        <div class="certificate-upload pdf">
+          <label class="certificate-upload-title">Certificate PDF</label>
+          <div class="certificate-upload-current" id="certificate-pdf-current">
+            ${hasPdf ? `<span class="certificate-pdf-file"><span aria-hidden="true">PDF</span> ${esc(pdfFilename)}</span>` : `<span class="project-media-empty">No certificate PDF uploaded yet.</span>`}
+          </div>
+          <div class="certificate-upload-row">
+            <div class="certificate-file-wrap">
+              <input type="file" id="certificate-pdf-file" class="certificate-file-input" accept=".pdf,application/pdf" aria-label="Choose certificate PDF" ${canWrite() ? "" : "disabled"} />
+              <button class="btn btn-ghost btn-sm" type="button" id="certificate-pdf-choose" tabindex="-1" ${canWrite() ? "" : "disabled"}>Choose PDF</button>
+            </div>
+            <span class="certificate-selected-name" id="certificate-pdf-selected">No PDF selected</span>
+            <button class="btn btn-primary btn-sm" type="button" id="certificate-pdf-upload" disabled>Upload PDF</button>
+            ${hasPdf && canWrite() ? `<button class="btn btn-ghost btn-sm danger" type="button" id="certificate-pdf-remove">Remove PDF</button>` : ""}
+          </div>
+        </div>
+      </div>
+      <div class="certificate-progress" id="certificate-progress" hidden aria-hidden="true"><span id="certificate-progress-bar"></span></div>
+      <span class="certificate-upload-status" id="certificate-upload-status" role="status" aria-live="polite">Image: JPG, PNG or WebP · 5 MB · PDF: 10 MB</span>
+    </div>`;
+  }
+
+  function certificateUploadsOnFormReady(form, item) {
+    const state = {
+      certificateId: item?.id || null,
+      imageUrl: item?.image_url || "",
+      imageFilename: certificateImageFilename(item),
+      pdfUrl: item?.file_url || "",
+      pdfFilename: certificatePdfFilename(item),
+      pendingImage: null,
+      pendingPdf: null
+    };
+    form._certificateUploads = state;
+    const imageCurrent = form.querySelector("#certificate-image-current");
+    const pdfCurrent = form.querySelector("#certificate-pdf-current");
+    const imageDropzone = form.querySelector("#certificate-image-dropzone");
+    const imageFileInput = form.querySelector("#certificate-image-file");
+    const imageChoose = form.querySelector("#certificate-image-choose");
+    const imageUpload = form.querySelector("#certificate-image-upload");
+    const imageRemove = form.querySelector("#certificate-image-remove");
+    const imageSelected = form.querySelector("#certificate-image-selected");
+    const pdfFileInput = form.querySelector("#certificate-pdf-file");
+    const pdfChoose = form.querySelector("#certificate-pdf-choose");
+    const pdfUpload = form.querySelector("#certificate-pdf-upload");
+    const pdfRemove = form.querySelector("#certificate-pdf-remove");
+    const pdfSelected = form.querySelector("#certificate-pdf-selected");
+    const progress = form.querySelector("#certificate-progress");
+    const progressBar = form.querySelector("#certificate-progress-bar");
+    const status = form.querySelector("#certificate-upload-status");
+
+    function setStatus(message, tone) {
+      status.textContent = message;
+      status.className = `certificate-upload-status${tone ? ` ${tone}` : ""}`;
+    }
+
+    function setProgress(percent, visible = true) {
+      progress.hidden = !visible;
+      progress.setAttribute("aria-hidden", visible ? "false" : "true");
+      progressBar.style.width = `${Math.max(0, Math.min(100, percent))}%`;
+    }
+
+    function paint() {
+      imageCurrent.innerHTML = state.imageUrl
+        ? `<div class="certificate-image-preview">
+             <img src="${esc(cacheBustUrl(state.imageUrl, item?.updated_at))}" alt="${esc(item?.title || "Certificate image")}" loading="lazy" />
+             <button class="certificate-image-remove" type="button" title="Remove image" aria-label="Remove image" ${canWrite() ? "" : "disabled"}>✕</button>
+           </div>
+           <span class="certificate-file-name">${esc(state.imageFilename || "Certificate image")}</span>`
+        : `<span class="project-media-empty">No certificate image uploaded yet.</span>`;
+      if (imageRemove) imageRemove.disabled = !state.imageUrl || !canWrite();
+      pdfCurrent.innerHTML = state.pdfUrl
+        ? `<span class="certificate-pdf-file"><span aria-hidden="true">PDF</span> ${esc(state.pdfFilename || "Certificate PDF")}</span>`
+        : `<span class="project-media-empty">No certificate PDF uploaded yet.</span>`;
+      if (pdfRemove) pdfRemove.disabled = !state.pdfUrl || !canWrite();
+    }
+
+    function clearPendingImage() {
+      state.pendingImage = null;
+      imageFileInput.value = "";
+      imageSelected.textContent = "No image selected";
+      imageUpload.disabled = true;
+      setProgress(0, false);
+    }
+
+    function clearPendingPdf() {
+      state.pendingPdf = null;
+      pdfFileInput.value = "";
+      pdfSelected.textContent = "No PDF selected";
+      pdfUpload.disabled = true;
+      setProgress(0, false);
+    }
+
+    state.uploadImage = async function uploadImage(certificateId = state.certificateId) {
+      const file = state.pendingImage;
+      if (!file) return;
+      const error = certificateImageValidationError(file);
+      if (error) {
+        setStatus(error, "error");
+        throw new Error(error);
+      }
+      if (!certificateId) throw new Error("Save the certificate before uploading an image.");
+      imageUpload.disabled = true;
+      if (imageRemove) imageRemove.disabled = true;
+      setProgress(0);
+      setStatus("Uploading certificate image… 0%", "");
+      const formData = new FormData();
+      formData.append("file", file);
+      const result = await api.upload(`/admin/certificates/${certificateId}/image`, formData, {
+        auth: true,
+        onProgress: (percent) => {
+          setProgress(percent);
+          setStatus(`Uploading certificate image… ${percent}%`, "");
         }
-        if (creating) return;
-        creating = true;
-        select.value = previousValue;
+      });
+      clearPendingImage();
+      const saved = result.data?.certificate || result.data;
+      if (saved) {
+        state.imageUrl = saved.image_url || "";
+        state.imageFilename = certificateImageFilename(saved);
+        state.certificateId = saved.id || state.certificateId;
+      }
+      paint();
+      setStatus("Certificate image uploaded.", "success");
+      setProgress(100);
+      setTimeout(() => setProgress(0, false), 700);
+    };
+
+    state.uploadPdf = async function uploadPdf(certificateId = state.certificateId) {
+      const file = state.pendingPdf;
+      if (!file) return;
+      const error = certificatePdfValidationError(file);
+      if (error) {
+        setStatus(error, "error");
+        throw new Error(error);
+      }
+      if (!certificateId) throw new Error("Save the certificate before uploading a PDF.");
+      pdfUpload.disabled = true;
+      if (pdfRemove) pdfRemove.disabled = true;
+      setProgress(0);
+      setStatus("Uploading certificate PDF… 0%", "");
+      const formData = new FormData();
+      formData.append("file", file);
+      const result = await api.upload(`/admin/certificates/${certificateId}/pdf`, formData, {
+        auth: true,
+        onProgress: (percent) => {
+          setProgress(percent);
+          setStatus(`Uploading certificate PDF… ${percent}%`, "");
+        }
+      });
+      clearPendingPdf();
+      const saved = result.data?.certificate || result.data;
+      if (saved) {
+        state.pdfUrl = saved.file_url || "";
+        state.pdfFilename = certificatePdfFilename(saved);
+        state.certificateId = saved.id || state.certificateId;
+      }
+      paint();
+      setStatus("Certificate PDF uploaded.", "success");
+      setProgress(100);
+      setTimeout(() => setProgress(0, false), 700);
+    };
+
+    function handleImageFile(file) {
+      setProgress(0, false);
+      const error = certificateImageValidationError(file);
+      if (error) {
+        clearPendingImage();
+        imageFileInput.setAttribute("aria-invalid", "true");
+        setStatus(error, "error");
+        return;
+      }
+      imageFileInput.removeAttribute("aria-invalid");
+      state.pendingImage = file;
+      imageSelected.textContent = `${file.name} · ${bytes(file.size)}`;
+      imageUpload.disabled = !(state.certificateId && canWrite());
+      setStatus(state.certificateId ? "Ready to upload image to this certificate." : "Ready to upload. Save the certificate to publish this image.", "");
+    }
+
+    function handlePdfFile(file) {
+      setProgress(0, false);
+      const error = certificatePdfValidationError(file);
+      if (error) {
+        clearPendingPdf();
+        pdfFileInput.setAttribute("aria-invalid", "true");
+        setStatus(error, "error");
+        return;
+      }
+      pdfFileInput.removeAttribute("aria-invalid");
+      state.pendingPdf = file;
+      pdfSelected.textContent = `${file.name} · ${bytes(file.size)}`;
+      pdfUpload.disabled = !(state.certificateId && canWrite());
+      setStatus(state.certificateId ? "Ready to upload PDF to this certificate." : "Ready to upload. Save the certificate to publish this PDF.", "");
+    }
+
+    imageChoose.addEventListener("click", () => imageFileInput.click());
+    imageFileInput.addEventListener("change", () => handleImageFile(imageFileInput.files[0]));
+
+    imageUpload.addEventListener("click", async () => {
+      try {
+        await state.uploadImage();
+      } catch (error) {
+        setProgress(0, false);
+        setStatus(error.message || "Image upload failed", "error");
+        imageUpload.disabled = !state.pendingImage || !state.certificateId || !canWrite();
+        if (imageRemove) imageRemove.disabled = !state.imageUrl || !canWrite();
+      }
+    });
+
+    imageDropzone.addEventListener("click", () => {
+      if (canWrite()) imageFileInput.click();
+    });
+
+    ["dragenter", "dragover"].forEach((eventName) => {
+      imageDropzone.addEventListener(eventName, (event) => {
+        if (!canWrite()) return;
+        event.preventDefault();
+        imageDropzone.classList.add("drag");
+      });
+    });
+    ["dragleave", "drop"].forEach((eventName) => {
+      imageDropzone.addEventListener(eventName, (event) => {
+        imageDropzone.classList.remove("drag");
+      });
+    });
+    imageDropzone.addEventListener("drop", (event) => {
+      event.preventDefault();
+      if (!canWrite()) return;
+      const files = Array.from(event.dataTransfer.files || []).filter((file) => file.type.startsWith("image/"));
+      if (files.length) handleImageFile(files[0]);
+    });
+
+    if (imageRemove) {
+      imageRemove.addEventListener("click", async () => {
+        if (!state.certificateId || !state.imageUrl) return;
+        if (!(await confirmAction("Remove the uploaded certificate image?"))) return;
+        imageRemove.disabled = true;
+        setStatus("Removing image…", "");
         try {
-          const category = await promptNewCertificateCategory(certificateCategoryOptions(select));
-          if (category && category.id != null) {
-            selectCertificateCategory(select, category);
-            previousValue = select.value;
-          }
+          const result = await api.del(`/admin/certificates/${state.certificateId}/image`);
+          const saved = result.data?.certificate || result.data;
+          state.imageUrl = saved ? (saved.image_url || "") : "";
+          state.imageFilename = certificateImageFilename(saved || {});
+          paint();
+          setStatus("Image removed.", "success");
+        } catch (error) {
+          paint();
+          setStatus(error.message || "Could not remove image", "error");
         } finally {
-          creating = false;
+          imageRemove.disabled = !state.imageUrl || !canWrite();
         }
-      };
-      select.addEventListener("change", onChange);
-      return () => select.removeEventListener("change", onChange);
+      });
+    }
+
+    pdfChoose.addEventListener("click", () => pdfFileInput.click());
+    pdfFileInput.addEventListener("change", () => handlePdfFile(pdfFileInput.files[0]));
+
+    pdfUpload.addEventListener("click", async () => {
+      try {
+        await state.uploadPdf();
+      } catch (error) {
+        setProgress(0, false);
+        setStatus(error.message || "PDF upload failed", "error");
+        pdfUpload.disabled = !state.pendingPdf || !state.certificateId || !canWrite();
+        if (pdfRemove) pdfRemove.disabled = !state.pdfUrl || !canWrite();
+      }
+    });
+
+    if (pdfRemove) {
+      pdfRemove.addEventListener("click", async () => {
+        if (!state.certificateId || !state.pdfUrl) return;
+        if (!(await confirmAction("Remove the uploaded certificate PDF?"))) return;
+        pdfRemove.disabled = true;
+        setStatus("Removing PDF…", "");
+        try {
+          const result = await api.del(`/admin/certificates/${state.certificateId}/pdf`);
+          const saved = result.data?.certificate || result.data;
+          state.pdfUrl = saved ? (saved.file_url || "") : "";
+          state.pdfFilename = certificatePdfFilename(saved || {});
+          paint();
+          setStatus("PDF removed.", "success");
+        } catch (error) {
+          paint();
+          setStatus(error.message || "Could not remove PDF", "error");
+        } finally {
+          pdfRemove.disabled = !state.pdfUrl || !canWrite();
+        }
+      });
+    }
+
+    paint();
+    return () => {};
+  }
+
+  function certificateUploadsCollectExtra() {
+    return {};
+  }
+
+  const certificateFormOptions = {
+    extraBody: certificateUploadsExtraBody,
+    onFormReady: (form, values) => {
+      const cleanups = [];
+      const select = form.elements.category_id;
+      if (select && canWrite()) {
+        let previousValue = select.value;
+        let creating = false;
+        const onChange = async () => {
+          if (select.value !== CERTIFICATE_CATEGORY_ADD_VALUE) {
+            previousValue = select.value;
+            return;
+          }
+          if (creating) return;
+          creating = true;
+          select.value = previousValue;
+          try {
+            const category = await promptNewCertificateCategory(certificateCategoryOptions(select));
+            if (category && category.id != null) {
+              selectCertificateCategory(select, category);
+              previousValue = select.value;
+            }
+          } finally {
+            creating = false;
+          }
+        };
+        select.addEventListener("change", onChange);
+        cleanups.push(() => select.removeEventListener("change", onChange));
+      }
+      const uploadCleanup = certificateUploadsOnFormReady(form, values);
+      if (typeof uploadCleanup === "function") cleanups.push(uploadCleanup);
+      return cleanups.length ? () => cleanups.forEach((cleanup) => cleanup()) : null;
+    },
+    collectExtra: certificateUploadsCollectExtra,
+    afterSave: async (saved, form) => {
+      const state = form._certificateUploads;
+      if (!state) return;
+      const certificateId = saved?.id || state.certificateId;
+      state.certificateId = certificateId;
+      if (!certificateId) return;
+      if (state.pendingImage) await state.uploadImage(certificateId);
+      if (state.pendingPdf) await state.uploadPdf(certificateId);
     }
   };
 
@@ -1425,6 +1811,197 @@
     { name: "seo_description", label: "SEO description", type: "textarea", full: true, rows: 2 }
   ];
 
+  const RESEARCH_PAPER_MAX_BYTES = 10 * 1024 * 1024;
+  const RESEARCH_PAPER_MIME_TYPES = new Set(["application/pdf", "application/x-pdf"]);
+  const RESEARCH_PAPER_EXTENSIONS = new Set(["pdf"]);
+
+  function researchPaperFilename(item) {
+    return item?.paper_filename || (item?.paper_url ? item.paper_url.split("/").pop() : "") || "";
+  }
+
+  function researchPaperValidationError(file) {
+    if (!file) return "Choose a PDF file first.";
+    if (!file.size) return "The selected file is empty.";
+    if (file.size > RESEARCH_PAPER_MAX_BYTES) return "Research paper must be 10 MB or smaller.";
+    const extension = projectMediaExtension(file);
+    if (!RESEARCH_PAPER_EXTENSIONS.has(extension)) return "Only PDF files are allowed.";
+    if (file.type && !RESEARCH_PAPER_MIME_TYPES.has(file.type)) return "Only PDF files are allowed.";
+    return "";
+  }
+
+  function researchPaperExtraBody(item) {
+    const filename = researchPaperFilename(item);
+    const hasPaper = Boolean(item?.paper_url);
+    return `<div class="form-field full research-paper-upload">
+      <label class="project-media-title">Research Paper (PDF)</label>
+      <div class="project-media-upload-row">
+        <div class="research-paper-current" id="research-paper-current">
+          ${hasPaper ? `<span class="research-paper-file"><span aria-hidden="true">PDF</span> ${esc(filename)}</span>` : `<span class="project-media-empty">No research paper uploaded yet.</span>`}
+        </div>
+        <div class="project-media-file-wrap">
+          <input type="file" id="research-paper-file" class="project-media-file" accept=".pdf,application/pdf" aria-label="Choose research paper PDF" ${canWrite() ? "" : "disabled"} />
+          <button class="btn btn-ghost btn-sm" type="button" id="research-paper-choose" tabindex="-1" ${canWrite() ? "" : "disabled"}>Choose PDF</button>
+        </div>
+        <span class="project-media-selected" id="research-paper-selected">No PDF selected</span>
+        <button class="btn btn-primary btn-sm" type="button" id="research-paper-upload" disabled>Upload PDF</button>
+        <button class="btn btn-ghost btn-sm danger" type="button" id="research-paper-remove" ${hasPaper && canWrite() ? "" : "disabled"}>Remove PDF</button>
+      </div>
+      <div class="project-media-progress" id="research-paper-progress" hidden aria-hidden="true"><span id="research-paper-progress-bar"></span></div>
+      <span class="project-media-status" id="research-paper-status" role="status" aria-live="polite">PDF only · maximum 10 MB. Uploading replaces the existing paper.</span>
+    </div>`;
+  }
+
+  function researchPaperOnFormReady(form, item) {
+    const state = {
+      researchId: item?.id || null,
+      paperUrl: item?.paper_url || "",
+      paperFilename: researchPaperFilename(item),
+      pendingFile: null
+    };
+    form._researchPaper = state;
+    const current = form.querySelector("#research-paper-current");
+    const fileInput = form.querySelector("#research-paper-file");
+    const chooseButton = form.querySelector("#research-paper-choose");
+    const uploadButton = form.querySelector("#research-paper-upload");
+    const removeButton = form.querySelector("#research-paper-remove");
+    const selected = form.querySelector("#research-paper-selected");
+    const status = form.querySelector("#research-paper-status");
+    const progress = form.querySelector("#research-paper-progress");
+    const progressBar = form.querySelector("#research-paper-progress-bar");
+
+    function setStatus(message, tone) {
+      status.textContent = message;
+      status.className = `project-media-status${tone ? ` ${tone}` : ""}`;
+    }
+
+    function setProgress(percent, visible = true) {
+      progress.hidden = !visible;
+      progress.setAttribute("aria-hidden", visible ? "false" : "true");
+      progressBar.style.width = `${Math.max(0, Math.min(100, percent))}%`;
+    }
+
+    function paint() {
+      current.innerHTML = state.paperUrl
+        ? `<span class="research-paper-file"><span aria-hidden="true">PDF</span> ${esc(state.paperFilename || "Research paper")}</span>`
+        : `<span class="project-media-empty">No research paper uploaded yet.</span>`;
+      removeButton.disabled = !state.paperUrl || !canWrite();
+    }
+
+    function applyResult(data) {
+      const research = data?.research || data;
+      if (research) {
+        state.paperUrl = research.paper_url || "";
+        state.paperFilename = researchPaperFilename(research);
+        state.researchId = research.id || state.researchId;
+      }
+      paint();
+    }
+
+    function clearPending() {
+      state.pendingFile = null;
+      fileInput.value = "";
+      selected.textContent = "No PDF selected";
+      uploadButton.disabled = true;
+    }
+
+    state.uploadPaper = async function uploadPaper(researchId = state.researchId) {
+      const file = state.pendingFile;
+      if (!file) return;
+      const error = researchPaperValidationError(file);
+      if (error) {
+        setStatus(error, "error");
+        throw new Error(error);
+      }
+      if (!researchId) throw new Error("Save the research record before uploading a PDF.");
+      uploadButton.disabled = true;
+      removeButton.disabled = true;
+      setProgress(0);
+      setStatus("Uploading research paper… 0%", "");
+      const formData = new FormData();
+      formData.append("file", file);
+      const result = await api.upload(`/admin/research/${researchId}/paper`, formData, {
+        auth: true,
+        onProgress: (percent) => {
+          setProgress(percent);
+          setStatus(`Uploading research paper… ${percent}%`, "");
+        }
+      });
+      clearPending();
+      applyResult(result.data);
+      setStatus("Research paper uploaded successfully.", "success");
+      setProgress(100);
+      setTimeout(() => setProgress(0, false), 700);
+    };
+
+    chooseButton.addEventListener("click", () => fileInput.click());
+
+    fileInput.addEventListener("change", () => {
+      const file = fileInput.files[0];
+      setProgress(0, false);
+      const error = researchPaperValidationError(file);
+      if (error) {
+        clearPending();
+        fileInput.setAttribute("aria-invalid", "true");
+        setStatus(error, "error");
+        return;
+      }
+      fileInput.removeAttribute("aria-invalid");
+      state.pendingFile = file;
+      selected.textContent = `${file.name} · ${bytes(file.size)}`;
+      uploadButton.disabled = !(state.researchId && canWrite());
+      setStatus(state.researchId ? "Ready to upload PDF to this research record." : "Ready to upload. Save the research record to publish this PDF.", "");
+    });
+
+    uploadButton.addEventListener("click", async () => {
+      try {
+        await state.uploadPaper();
+      } catch (error) {
+        setProgress(0, false);
+        setStatus(error.message || "Research paper upload failed", "error");
+        uploadButton.disabled = !state.pendingFile || !state.researchId || !canWrite();
+        removeButton.disabled = !state.paperUrl || !canWrite();
+      }
+    });
+
+    removeButton.addEventListener("click", async () => {
+      if (!state.researchId || !state.paperUrl) return;
+      if (!(await confirmAction("Remove the uploaded research paper from this record?"))) return;
+      removeButton.disabled = true;
+      uploadButton.disabled = true;
+      setStatus("Removing research paper…", "");
+      try {
+        const result = await api.del(`/admin/research/${state.researchId}/paper`);
+        applyResult(result.data);
+        setStatus("Research paper removed.", "success");
+      } catch (error) {
+        setStatus(error.message || "Could not remove research paper", "error");
+      } finally {
+        uploadButton.disabled = !state.pendingFile || !state.researchId || !canWrite();
+        removeButton.disabled = !state.paperUrl || !canWrite();
+      }
+    });
+
+    paint();
+    return () => {};
+  }
+
+  function researchPaperCollectExtra() {
+    return {};
+  }
+
+  const researchPaperFormOptions = {
+    extraBody: researchPaperExtraBody,
+    onFormReady: researchPaperOnFormReady,
+    collectExtra: researchPaperCollectExtra,
+    afterSave: async (saved, form) => {
+      const state = form._researchPaper;
+      if (!state) return;
+      const researchId = saved?.id || state.researchId;
+      state.researchId = researchId;
+      if (state.pendingFile) await state.uploadPaper(researchId);
+    }
+  };
+
   const researchFields = [
     { name: "title", label: "Title", full: true },
     { name: "status", label: "Status", type: "select", options: STATUS_OPTIONS, allowEmpty: false },
@@ -1434,7 +2011,6 @@
     { name: "is_featured", label: "Featured research", type: "checkbox" },
     { name: "abstract", label: "Abstract", type: "textarea", full: true, rows: 5 },
     { name: "methodology", label: "Methodology", type: "textarea", full: true, rows: 4 },
-    { name: "paper_url", label: "Paper URL", type: "url" },
     { name: "dataset_url", label: "Dataset URL", type: "url" },
     { name: "notes", label: "Notes", type: "textarea", full: true, rows: 2 },
     { name: "metrics", label: "Metrics (JSON array)", type: "json", full: true, hint: '[{"name":"Accuracy","value":"0.86","unit":"score"}]' }
@@ -1496,11 +2072,9 @@
     { name: "issue_date", label: "Issue date", type: "date" },
     { name: "expiry_date", label: "Expiry date", type: "date" },
     { name: "credential_id", label: "Credential ID" },
+    { name: "verification_url", label: "Verification URL", type: "url", full: true },
     { name: "file_type", label: "File type", placeholder: "pdf, png" },
     { name: "featured", label: "Featured", type: "checkbox" },
-    { name: "verification_url", label: "Verification URL", type: "url", full: true },
-    { name: "image_url", label: "Image URL", type: "url" },
-    { name: "file_url", label: "File URL", type: "url" },
     { name: "description", label: "Description", type: "textarea", full: true, rows: 3 }
   ];
 
@@ -1632,8 +2206,11 @@
 
   ROUTES.profile = async function profile() {
     view.innerHTML = `<div class="empty"><strong>Loading profile…</strong></div>`;
-    const result = await api.get("/admin/profile");
+    const result = await api.get("/admin/profile", { cache: "no-store" });
     let data = result.data || {};
+    const MAX_AVATAR_BYTES = 5 * 1024 * 1024;
+    const AVATAR_EXTENSIONS = new Set(["jpg", "jpeg", "png", "webp"]);
+    const AVATAR_MIME_TYPES = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp"]);
     const MAX_RESUME_BYTES = 5 * 1024 * 1024;
     const RESUME_MIME_TYPES = new Set(["application/pdf", "application/x-pdf", "application/octet-stream"]);
     const fields = [
@@ -1646,7 +2223,20 @@
       { name: "github_url", label: "GitHub URL", type: "url" },
       { name: "linkedin_url", label: "LinkedIn URL", type: "url" },
       { name: "website_url", label: "Website URL", type: "url" },
-      { name: "avatar_url", label: "Avatar URL", type: "url" },
+      {
+        name: "avatar_url",
+        label: "Avatar URL",
+        type: "text",
+        full: true,
+        placeholder: "https://example.com/avatar.jpg or /uploads/media/avatar.jpg",
+        extra: `
+          <div class="avatar-upload">
+            <div class="avatar-upload-preview" id="avatar-upload-preview" aria-live="polite"></div>
+            <input type="file" id="avatar-file-input" class="avatar-file-input" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" aria-label="Choose profile image" />
+            <button class="btn btn-ghost btn-sm" type="button" id="avatar-upload-button" ${canWrite() ? "" : "disabled"}>Upload Profile Image</button>
+            <span class="avatar-upload-status" id="avatar-upload-status" role="status" aria-live="polite">JPG, JPEG, PNG or WebP · maximum 5 MB</span>
+          </div>`
+      },
       { name: "interests", label: "Interests", type: "tags" },
       { name: "languages", label: "Languages", type: "tags" },
       { name: "summary", label: "Professional summary", type: "textarea", full: true, rows: 3 },
@@ -1664,14 +2254,8 @@
       }
     }
 
-    function resumeMediaUrl(url, version) {
-      const resolved = assetUrl(url);
-      if (!resolved || !resolved.includes("/uploads/") || resolved.includes("?")) return resolved;
-      return `${resolved}?v=${encodeURIComponent(String(version || ""))}`;
-    }
-
     function resumeCurrentHtml(url, version) {
-      const resumeSafeUrl = resumeMediaUrl(url, version);
+      const resumeSafeUrl = cacheBustUrl(url, version);
       if (!resumeSafeUrl) return `<span class="resume-current-name">None uploaded yet</span>`;
       return `<span class="resume-current-name">Current: ${esc(resumeFilename(resumeSafeUrl))}</span>`;
     }
@@ -1711,6 +2295,11 @@
         </div>
       </div>`;
     const form = $("#profile-form");
+    const avatarUrlInput = form.elements.avatar_url;
+    const avatarFileInput = $("#avatar-file-input");
+    const avatarUploadButton = $("#avatar-upload-button");
+    const avatarPreview = $("#avatar-upload-preview");
+    const avatarStatus = $("#avatar-upload-status");
     const resumeFileInput = $("#resume-file-input");
     const resumeChooseButton = $("#resume-choose-button");
     const resumeUploadButton = $("#resume-upload-button");
@@ -1721,18 +2310,58 @@
     const resumeStatus = $("#resume-upload-status");
     const resumeProgress = $("#resume-progress");
     const resumeProgressBar = $("#resume-progress-bar");
+    let avatarObjectUrl = "";
+
+    function safeAvatarUrl(value, version = data.updated_at) {
+      return cacheBustUrl(value, version);
+    }
+
+    function setAvatarStatus(message, tone) {
+      avatarStatus.textContent = message;
+      avatarStatus.className = `avatar-upload-status${tone ? ` ${tone}` : ""}`;
+    }
+
+    function showAvatarPreview(url, label, version) {
+      if (avatarObjectUrl) {
+        URL.revokeObjectURL(avatarObjectUrl);
+        avatarObjectUrl = "";
+      }
+      const safeUrl = safeAvatarUrl(url, version);
+      if (safeUrl) {
+        avatarPreview.innerHTML = `<img src="${esc(safeUrl)}" alt="${esc(label || "Profile image preview")}" />`;
+        const image = avatarPreview.querySelector("img");
+        image.addEventListener("error", () => {
+          if (avatarPreview.querySelector("img") === image) {
+            avatarPreview.textContent = initials(data.full_name || "?");
+          }
+        }, { once: true });
+      } else {
+        avatarPreview.textContent = initials(data.full_name || "?");
+      }
+    }
+
+    function avatarValidationError(file) {
+      if (!file) return "Choose an image first.";
+      if (file.size > MAX_AVATAR_BYTES) return "Image must be 5 MB or smaller.";
+      if (file.size === 0) return "The selected file is empty.";
+      const extension = (file.name.split(".").pop() || "").toLowerCase();
+      if (!AVATAR_EXTENSIONS.has(extension)) return "Only JPG, JPEG, PNG and WebP images are allowed.";
+      if (file.type && !AVATAR_MIME_TYPES.has(file.type)) return "Only JPG, JPEG, PNG and WebP images are allowed.";
+      return "";
+    }
+
     function setResumeStatus(message, tone) {
       resumeStatus.textContent = message;
       resumeStatus.className = `resume-upload-status${tone ? ` ${tone}` : ""}`;
     }
 
     function currentResumeUrl() {
-      return resumeMediaUrl(data.resume_url, data.updated_at);
+      return cacheBustUrl(data.resume_url, data.updated_at);
     }
 
     function showResumeCurrent(url, version) {
       resumeCurrent.innerHTML = resumeCurrentHtml(url, version);
-      const hasResume = Boolean(resumeMediaUrl(url, version));
+      const hasResume = Boolean(cacheBustUrl(url, version));
       resumePreviewButton.disabled = !hasResume;
       resumeDownloadButton.disabled = !hasResume;
     }
@@ -1752,6 +2381,68 @@
       if (file.type && !RESUME_MIME_TYPES.has(file.type)) return "Only PDF files are allowed.";
       return "";
     }
+
+    activeCleanup = () => {
+      if (avatarObjectUrl) URL.revokeObjectURL(avatarObjectUrl);
+    };
+
+    showAvatarPreview(data.avatar_url, data.full_name);
+
+    avatarUrlInput.addEventListener("input", () => {
+      showAvatarPreview(avatarUrlInput.value, data.full_name);
+      setAvatarStatus("Preview updated. Save profile to publish.", "");
+    });
+
+    avatarFileInput.addEventListener("change", () => {
+      const file = avatarFileInput.files[0];
+      const error = avatarValidationError(file);
+      if (error) {
+        avatarFileInput.value = "";
+        avatarFileInput.setAttribute("aria-invalid", "true");
+        showAvatarPreview(avatarUrlInput.value, data.full_name);
+        setAvatarStatus(error, "error");
+        return;
+      }
+      avatarFileInput.removeAttribute("aria-invalid");
+      const objectUrl = URL.createObjectURL(file);
+      showAvatarPreview(objectUrl, file.name);
+      avatarObjectUrl = objectUrl;
+      setAvatarStatus(`${file.name} · ${bytes(file.size)} · ready to upload`, "");
+    });
+
+    avatarUploadButton.addEventListener("click", async () => {
+      const file = avatarFileInput.files[0];
+      const error = avatarValidationError(file);
+      if (error) {
+        avatarFileInput.setAttribute("aria-invalid", "true");
+        setAvatarStatus(error, "error");
+        return;
+      }
+      avatarUploadButton.disabled = true;
+      setAvatarStatus("Uploading…", "");
+      try {
+        const formData = new FormData();
+        formData.append("file", file);
+        formData.append("kind", "image");
+        const result = await api.post("/admin/media", formData, { formData: true });
+        const uploadedUrl = result.data?.url || "";
+        if (!uploadedUrl) throw new Error("Upload succeeded but no image URL was returned.");
+        setAvatarStatus("Publishing uploaded image…", "");
+        const saved = await api.put("/admin/profile", { avatar_url: uploadedUrl });
+        data.avatar_url = saved.data?.avatar_url || uploadedUrl;
+        data.updated_at = saved.data?.updated_at || data.updated_at;
+        avatarUrlInput.value = data.avatar_url;
+        avatarFileInput.value = "";
+        avatarFileInput.removeAttribute("aria-invalid");
+        showAvatarPreview(data.avatar_url, file.name, data.updated_at);
+        setAvatarStatus("Uploaded and published to the public profile.", "success");
+        toast("Profile image published", "success");
+      } catch (error) {
+        setAvatarStatus(error.message || "Upload failed", "error");
+      } finally {
+        avatarUploadButton.disabled = false;
+      }
+    });
 
     resumeChooseButton.addEventListener("click", () => resumeFileInput.click());
 
@@ -1810,7 +2501,7 @@
         });
         const uploadedUrl = result.data?.url || result.data?.profile?.resume_url || "";
         if (!uploadedUrl) throw new Error("Upload succeeded but no resume URL was returned.");
-        const refreshed = await api.get("/admin/profile");
+        const refreshed = await api.get("/admin/profile", { cache: "no-store" });
         data = refreshed.data || data;
         if (!data.resume_url) data.resume_url = uploadedUrl;
         showResumeCurrent(data.resume_url, data.updated_at);
@@ -1883,6 +2574,7 @@
     endpoint: "/admin/research",
     wide: true,
     fields: researchFields,
+    formOptions: researchPaperFormOptions,
     filters: [{ key: "status", label: "Statuses", options: STATUS_OPTIONS }],
     columns: [
       { label: "Research", render: (item) => `<div class="cell-title">${esc(item.title)}</div><div class="cell-sub">${esc(item.publication_status || item.slug)}</div>` },

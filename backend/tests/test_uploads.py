@@ -29,6 +29,37 @@ def test_media_upload_and_delete(client, auth):
     assert client.get("/api/v1/admin/media", headers=auth).get_json()["data"] == []
 
 
+def test_avatar_upload_is_persisted_and_published(client, auth, app):
+    original = client.get("/api/v1/admin/profile", headers=auth).get_json()["data"]
+    response = client.post(
+        "/api/v1/admin/media",
+        headers=auth,
+        data={"file": (io.BytesIO(PNG_BYTES), "avatar.png"), "kind": "image"},
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 201, response.get_json()
+    url = response.get_json()["data"]["url"]
+
+    saved_file = Path(app.config["UPLOAD_DIR"]) / url.removeprefix("/uploads/")
+    assert saved_file.is_file()
+    assert saved_file.read_bytes().startswith(PNG_BYTES[:8])
+
+    saved_profile = client.put(
+        "/api/v1/admin/profile", headers=auth, json={"avatar_url": url}
+    )
+    assert saved_profile.status_code == 200, saved_profile.get_json()
+    assert saved_profile.get_json()["data"]["avatar_url"] == url
+
+    public_profile = client.get("/api/v1/profile").get_json()["data"]
+    assert public_profile["avatar_url"] == url
+    assert public_profile["full_name"] == original["full_name"]
+
+    image = client.get(url)
+    assert image.status_code == 200
+    assert image.mimetype == "image/png"
+    assert image.data.startswith(PNG_BYTES[:8])
+
+
 def test_upload_rejects_disallowed_extension(client, auth):
     response = client.post(
         "/api/v1/admin/media",
@@ -90,6 +121,7 @@ def test_resume_requires_pdf(client, auth):
         content_type="multipart/form-data",
     )
     assert response.status_code == 415
+
 
 def test_profile_resume_upload_publishes_to_public_profile(client, auth, app):
     original = client.get("/api/v1/admin/profile", headers=auth).get_json()["data"]

@@ -8,7 +8,15 @@ from flask import Blueprint, current_app, g, request
 from app.extensions import db
 from app.middleware.audit import log_activity
 from app.middleware.auth import auth_required
-from app.models import MediaFile, Profile, Project, ProjectMedia, ResumeVersion
+from app.models import (
+    Certificate,
+    MediaFile,
+    Profile,
+    Project,
+    ProjectMedia,
+    ResearchProject,
+    ResumeVersion,
+)
 from app.schemas import ResumeSchema
 from app.utils.errors import ApiError, NotFoundError
 from app.utils.pagination import apply_sort, paginate_query, parse_pagination
@@ -21,12 +29,21 @@ IMAGE_EXTENSIONS = {"png", "jpg", "jpeg", "webp", "gif"}
 DOCUMENT_EXTENSIONS = {"pdf"}
 RESUME_MAX_BYTES = 5 * 1024 * 1024
 RESUME_MIME_TYPES = {"application/pdf", "application/x-pdf", "application/octet-stream", ""}
+RESEARCH_PAPER_MAX_BYTES = 10 * 1024 * 1024
+RESEARCH_PAPER_MIME_TYPES = {"application/pdf", "application/x-pdf"}
 PROJECT_IMAGE_EXTENSIONS = {"png", "jpg", "jpeg", "webp"}
 PROJECT_VIDEO_EXTENSIONS = {"mp4", "webm"}
 PROJECT_IMAGE_MIME_TYPES = {"image/png", "image/jpeg", "image/jpg", "image/webp"}
 PROJECT_VIDEO_MIME_TYPES = {"video/mp4", "video/webm"}
 PROJECT_IMAGE_MAX_BYTES = 5 * 1024 * 1024
 PROJECT_VIDEO_MAX_BYTES = 50 * 1024 * 1024
+
+CERTIFICATE_IMAGE_EXTENSIONS = {"jpg", "jpeg", "png", "webp"}
+CERTIFICATE_IMAGE_MIME_TYPES = {"image/jpeg", "image/jpg", "image/png", "image/webp"}
+CERTIFICATE_IMAGE_MAX_BYTES = 5 * 1024 * 1024
+CERTIFICATE_PDF_EXTENSIONS = {"pdf"}
+CERTIFICATE_PDF_MIME_TYPES = {"application/pdf", "application/x-pdf", "application/octet-stream"}
+CERTIFICATE_PDF_MAX_BYTES = 10 * 1024 * 1024
 
 
 def _max_bytes() -> int:
@@ -42,6 +59,46 @@ def _save_resume_upload(file) -> dict:
         max_bytes=RESUME_MAX_BYTES,
         allowed_mime_types=RESUME_MIME_TYPES,
     )
+
+
+def _save_research_paper_upload(file) -> dict:
+    return save_upload(
+        file,
+        base_dir=current_app.config["UPLOAD_DIR"],
+        subdir="research-papers",
+        allowed_extensions=DOCUMENT_EXTENSIONS,
+        max_bytes=RESEARCH_PAPER_MAX_BYTES,
+        allowed_mime_types=RESEARCH_PAPER_MIME_TYPES,
+    )
+
+
+def _save_certificate_image_upload(file) -> dict:
+    return save_upload(
+        file,
+        base_dir=current_app.config["UPLOAD_DIR"],
+        subdir="certificates/images",
+        allowed_extensions=CERTIFICATE_IMAGE_EXTENSIONS,
+        max_bytes=CERTIFICATE_IMAGE_MAX_BYTES,
+        allowed_mime_types=CERTIFICATE_IMAGE_MIME_TYPES,
+    )
+
+
+def _save_certificate_pdf_upload(file) -> dict:
+    return save_upload(
+        file,
+        base_dir=current_app.config["UPLOAD_DIR"],
+        subdir="certificates/pdfs",
+        allowed_extensions=CERTIFICATE_PDF_EXTENSIONS,
+        max_bytes=CERTIFICATE_PDF_MAX_BYTES,
+        allowed_mime_types=CERTIFICATE_PDF_MIME_TYPES,
+    )
+
+
+def _certificate_or_404(certificate_id: int) -> Certificate:
+    certificate = db.session.get(Certificate, certificate_id)
+    if certificate is None or certificate.is_deleted:
+        raise NotFoundError("Certificate not found")
+    return certificate
 
 
 def _project_or_404(project_id: int) -> Project:
@@ -266,6 +323,167 @@ def upload_media():
     return success_response(media.to_dict(), status=201)
 
 
+@bp.post("/research/<int:research_id>/paper")
+@auth_required("editor")
+def upload_research_paper(research_id):
+    research = ResearchProject.query.filter_by(id=research_id, is_deleted=False).first()
+    if research is None:
+        raise NotFoundError("Research record not found")
+    file = request.files.get("file")
+    if file is None or not file.filename:
+        raise ApiError("A PDF file is required", status_code=400, code="validation_error")
+
+    previous_url = research.paper_url
+    saved = _save_research_paper_upload(file)
+    research.paper_url = saved["url"]
+    research.paper_filename = saved["original_filename"]
+    db.session.commit()
+    if previous_url and previous_url != research.paper_url:
+        _delete_local_file(previous_url)
+    log_activity(g.current_user.id, "research.paper_upload", entity_type="research", entity_id=research.id)
+    return success_response(
+        {
+            "research": research.to_dict(detail=True),
+            "paper_url": research.paper_url,
+            "paper_filename": research.paper_filename,
+            "filename": saved["original_filename"],
+            "stored_filename": saved["filename"],
+            "size_bytes": saved["size_bytes"],
+            "previous_url": previous_url,
+        },
+        status=201,
+    )
+
+
+@bp.delete("/research/<int:research_id>/paper")
+@auth_required("editor")
+def delete_research_paper(research_id):
+    research = ResearchProject.query.filter_by(id=research_id, is_deleted=False).first()
+    if research is None:
+        raise NotFoundError("Research record not found")
+    previous_url = research.paper_url
+    research.paper_url = None
+    research.paper_filename = None
+    db.session.commit()
+    _delete_local_file(previous_url)
+    log_activity(g.current_user.id, "research.paper_delete", entity_type="research", entity_id=research.id)
+    return success_response(
+        {"research": research.to_dict(detail=True), "removed_url": previous_url},
+    )
+
+
+@bp.post("/certificates/<int:certificate_id>/image")
+@auth_required("editor")
+def upload_certificate_image(certificate_id):
+    certificate = _certificate_or_404(certificate_id)
+    file = request.files.get("file")
+    if file is None or not file.filename:
+        raise ApiError("An image file is required", status_code=400, code="validation_error")
+
+    previous_url = certificate.image_url
+    saved = _save_certificate_image_upload(file)
+    certificate.image_url = saved["url"]
+    certificate.image_filename = saved["original_filename"]
+    certificate.image_size_bytes = saved["size_bytes"]
+    db.session.commit()
+    if previous_url and previous_url != certificate.image_url:
+        _delete_local_file(previous_url)
+    log_activity(
+        g.current_user.id,
+        "certificate.image_upload",
+        entity_type="certificate",
+        entity_id=certificate.id,
+    )
+    return success_response(
+        {
+            "certificate": certificate.to_dict(detail=True),
+            "image_url": certificate.image_url,
+            "image_filename": certificate.image_filename,
+            "stored_filename": saved["filename"],
+            "size_bytes": saved["size_bytes"],
+            "previous_url": previous_url,
+        },
+        status=201,
+    )
+
+
+@bp.delete("/certificates/<int:certificate_id>/image")
+@auth_required("editor")
+def delete_certificate_image(certificate_id):
+    certificate = _certificate_or_404(certificate_id)
+    previous_url = certificate.image_url
+    certificate.image_url = None
+    certificate.image_filename = None
+    certificate.image_size_bytes = None
+    db.session.commit()
+    _delete_local_file(previous_url)
+    log_activity(
+        g.current_user.id,
+        "certificate.image_delete",
+        entity_type="certificate",
+        entity_id=certificate.id,
+    )
+    return success_response(
+        {"certificate": certificate.to_dict(detail=True), "removed_url": previous_url},
+    )
+
+
+@bp.post("/certificates/<int:certificate_id>/pdf")
+@auth_required("editor")
+def upload_certificate_pdf(certificate_id):
+    certificate = _certificate_or_404(certificate_id)
+    file = request.files.get("file")
+    if file is None or not file.filename:
+        raise ApiError("A PDF file is required", status_code=400, code="validation_error")
+
+    previous_url = certificate.file_url
+    saved = _save_certificate_pdf_upload(file)
+    certificate.file_url = saved["url"]
+    certificate.file_filename = saved["original_filename"]
+    certificate.file_size_bytes = saved["size_bytes"]
+    db.session.commit()
+    if previous_url and previous_url != certificate.file_url:
+        _delete_local_file(previous_url)
+    log_activity(
+        g.current_user.id,
+        "certificate.pdf_upload",
+        entity_type="certificate",
+        entity_id=certificate.id,
+    )
+    return success_response(
+        {
+            "certificate": certificate.to_dict(detail=True),
+            "file_url": certificate.file_url,
+            "file_filename": certificate.file_filename,
+            "stored_filename": saved["filename"],
+            "size_bytes": saved["size_bytes"],
+            "previous_url": previous_url,
+        },
+        status=201,
+    )
+
+
+@bp.delete("/certificates/<int:certificate_id>/pdf")
+@auth_required("editor")
+def delete_certificate_pdf(certificate_id):
+    certificate = _certificate_or_404(certificate_id)
+    previous_url = certificate.file_url
+    certificate.file_url = None
+    certificate.file_filename = None
+    certificate.file_size_bytes = None
+    db.session.commit()
+    _delete_local_file(previous_url)
+    log_activity(
+        g.current_user.id,
+        "certificate.pdf_delete",
+        entity_type="certificate",
+        entity_id=certificate.id,
+    )
+    return success_response(
+        {"certificate": certificate.to_dict(detail=True), "removed_url": previous_url},
+    )
+
+
 @bp.post("/profile/resume")
 @auth_required("editor")
 def upload_profile_resume():
@@ -418,5 +636,7 @@ def _delete_local_file(url: str) -> None:
     upload_dir = Path(current_app.config["UPLOAD_DIR"]).resolve()
     relative = url.replace("/uploads/", "", 1)
     target = (upload_dir / relative).resolve()
-    if upload_dir in target.parents and target.exists():
+    if upload_dir == target or upload_dir not in target.parents:
+        return
+    if target.exists():
         target.unlink()

@@ -40,7 +40,7 @@
   }
 
   async function request(path, options = {}) {
-    const { method = "GET", body, auth = false, formData = false, raw = false, signal } = options;
+    const { method = "GET", body, auth = false, formData = false, raw = false, signal, cache } = options;
     const headers = {};
     if (!formData && body !== undefined) headers["Content-Type"] = "application/json";
     if (auth) {
@@ -51,6 +51,7 @@
       method,
       headers,
       signal,
+      cache,
       body: formData ? body : body !== undefined ? JSON.stringify(body) : undefined
     });
 

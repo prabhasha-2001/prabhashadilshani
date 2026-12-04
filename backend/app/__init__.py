@@ -39,6 +39,20 @@ def create_app(config_name: str | None = None) -> Flask:
 
     @app.get("/uploads/<path:filename>")
     def uploaded_file(filename):
+        if filename.startswith("certificates/"):
+            from app.models import Certificate
+
+            from app.utils.errors import NotFoundError
+
+            url = f"/uploads/{filename}"
+            certificate = (
+                Certificate.query.filter(
+                    db.or_(Certificate.image_url == url, Certificate.file_url == url)
+                )
+                .first()
+            )
+            if certificate is None or certificate.is_deleted or certificate.status != "published":
+                raise NotFoundError("Not found")
         return send_from_directory(str(app.config["UPLOAD_DIR"]), filename)
 
     return app

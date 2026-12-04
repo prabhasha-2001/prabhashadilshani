@@ -496,8 +496,8 @@ def _research_or_404(research_id: int) -> ResearchProject:
 
 def _apply_research_scalars(research: ResearchProject, payload: dict) -> None:
     for key in (
-        "abstract", "methodology", "status", "publication_status", "paper_url", "dataset_url",
-        "sample_size", "institutions_count", "is_featured", "notes",
+        "abstract", "methodology", "status", "publication_status", "paper_url", "paper_filename",
+        "dataset_url", "sample_size", "institutions_count", "is_featured", "notes",
     ):
         if key in payload:
             setattr(research, key, payload[key])
