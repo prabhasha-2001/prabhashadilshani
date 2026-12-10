@@ -32,6 +32,7 @@ from app.models.project import (
     ProjectMetric,
     ProjectTechnology,
 )
+from app.models.hands_on_lab import HandsOnLab, HandsOnLabImage, HandsOnLabPlatform
 from app.models.research import ResearchMetric, ResearchProject
 from app.models.resume import ResumeDownload, ResumeVersion
 from app.models.system import (
@@ -82,6 +83,9 @@ __all__ = [
     "ResearchProject",
     "ResumeDownload",
     "ResumeVersion",
+    "HandsOnLab",
+    "HandsOnLabImage",
+    "HandsOnLabPlatform",
     "ScheduledTask",
     "Skill",
     "SkillCategory",

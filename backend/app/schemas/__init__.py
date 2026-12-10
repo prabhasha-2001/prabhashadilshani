@@ -27,11 +27,16 @@ from app.schemas.content import (
     ResumeSchema,
     SettingsSchema,
     SkillCategorySchema,
+    SkillReorderSchema,
     SkillSchema,
     TestimonialSchema,
     UserSchema,
     UserUpdateSchema,
     WorkflowSchema,
+)
+from app.schemas.hands_on_lab import (
+    HandsOnLabPlatformSchema,
+    HandsOnLabSchema,
 )
 from app.schemas.public import (
     AnalyticsEventSchema,
@@ -70,9 +75,12 @@ __all__ = [
     "ResumeSchema",
     "SettingsSchema",
     "SkillCategorySchema",
+    "SkillReorderSchema",
     "SkillSchema",
     "TestimonialSchema",
     "UserSchema",
     "UserUpdateSchema",
     "WorkflowSchema",
+    "HandsOnLabPlatformSchema",
+    "HandsOnLabSchema",
 ]
