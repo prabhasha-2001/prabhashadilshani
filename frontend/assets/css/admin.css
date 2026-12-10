@@ -442,7 +442,7 @@
 .skill-group-section.is-dragging { position: relative; z-index: 2; transition: none; background: var(--panel-2); box-shadow: 0 14px 30px rgba(0, 0, 0, 0.28); }
 .skill-group-section.drop-before { box-shadow: inset 0 3px 0 var(--accent); }
 .skill-group-section.drop-after { box-shadow: inset 0 -3px 0 var(--accent); }
-#skills-list.is-reordering { user-select: none; }
+#skills-list.is-reordering { user-select: none; touch-action: none; }
 .group-header { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; padding: 0.7rem 1rem; border-bottom: 1px solid var(--line); cursor: pointer; background: color-mix(in srgb, var(--panel-2) 45%, transparent); }
 .group-header[aria-expanded="true"] ~ .group-body { display: block; }
 .group-header:not([aria-expanded="true"]) ~ .group-body { display: none; }
@@ -463,9 +463,11 @@
 .skill-list { padding: 0.5rem 0.85rem 0.75rem; }
 .skill-row { display: flex; align-items: center; gap: 0.6rem; padding: 0.45rem 0.85rem; border-radius: 9px; border: 1px solid transparent; transition: background 0.16s, transform 160ms ease, box-shadow 160ms ease; }
 .skill-row + .skill-row { margin-top: 0.35rem; }
-.skill-row.is-dragging { position: relative; z-index: 2; transition: none; background: var(--panel-2); box-shadow: 0 10px 24px rgba(0, 0, 0, 0.25); border-color: var(--accent); }
+.skill-row.is-dragging { position: relative; z-index: 2; transition: none; background: var(--panel-2); box-shadow: 0 10px 24px rgba(0, 0, 0, 0.25); border-color: var(--accent); opacity: 0.85; }
 .skill-row.drop-before { box-shadow: inset 0 3px 0 var(--accent); }
 .skill-row.drop-after { box-shadow: inset 0 -3px 0 var(--accent); }
+.skill-row.drop-before::before { content: ""; position: absolute; top: -3px; left: 0.85rem; right: 0.85rem; height: 3px; background: var(--accent); border-radius: 2px; z-index: 1; }
+.skill-row.drop-after::after { content: ""; position: absolute; bottom: -3px; left: 0.85rem; right: 0.85rem; height: 3px; background: var(--accent); border-radius: 2px; z-index: 1; }
 .skill-row:hover { background: color-mix(in srgb, var(--panel-2) 35%, transparent); border-color: var(--line-strong); }
 .skill-row .drag-handle { flex-shrink: 0; }
 .group-header .drag-handle { cursor: grab; touch-action: none; }

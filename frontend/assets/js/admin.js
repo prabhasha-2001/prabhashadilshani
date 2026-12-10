@@ -3045,7 +3045,6 @@
       }
       if (from < 0) return;
       event.preventDefault();
-      try { handle.setPointerCapture(event.pointerId); } catch (_error) { /* noop */ }
       const baseRects = containerRects(containerSelector);
       dragState = {
         pointerId: event.pointerId,
@@ -3147,7 +3146,6 @@
 
     function endDrag(event) {
       if (!dragState || event.pointerId !== dragState.pointerId) return;
-      try { dragState.handle.releasePointerCapture(event.pointerId); } catch (_error) { /* noop */ }
       const commit = dragState.moved && dragState.finalItems &&
         JSON.stringify(dragState.finalItems.map((i) => i.id)) !== JSON.stringify(dragState.items.map((i) => i.id));
       clearDragVisuals();
@@ -3159,10 +3157,10 @@
     }
 
     $("#skills-list").addEventListener("pointerdown", startDrag);
-    $("#skills-list").addEventListener("pointermove", moveDrag);
-    $("#skills-list").addEventListener("pointerup", (event) => endDrag(event));
-    $("#skills-list").addEventListener("pointercancel", (event) => { if (dragState && event.pointerId === dragState.pointerId) clearDragVisuals(); });
-    $("#skills-list").addEventListener("lostpointercapture", (event) => { if (dragState && event.pointerId === dragState.pointerId) clearDragVisuals(); });
+    document.addEventListener("pointermove", moveDrag);
+    document.addEventListener("pointerup", (event) => endDrag(event));
+    document.addEventListener("pointercancel", (event) => { if (dragState && event.pointerId === dragState.pointerId) clearDragVisuals(); });
+    document.addEventListener("lostpointercapture", (event) => { if (dragState && event.pointerId === dragState.pointerId) clearDragVisuals(); });
 
     load();
   };
