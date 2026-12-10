@@ -2747,6 +2747,10 @@
       return state.groups.filter((group) => matchesQuery(group, term) || groupSkills(group.id).some((skill) => matchesQuery(skill, term)));
     }
 
+    function groupSections() {
+      return Array.from($("#skills-list").querySelectorAll(".skill-group-section[data-id]"));
+    }
+
     function renderSkillRow(skill, groupId) {
       const prof = skill.proficiency == null ? "—" : `${skill.proficiency}%`;
       const icon = skill.icon ? `${esc(skill.icon)} ` : "";
@@ -2826,6 +2830,7 @@
         ]);
         state.groups = (cats.data || []).sort((a, b) => (a.display_order || 0) - (b.display_order || 0) || String(a.name || "").localeCompare(String(b.name || "")));
         state.skills = skillsRes.data || [];
+        if (state.groups.length > 0) state.expanded.add(state.groups[0].id);
         render();
       } catch (error) {
         list.innerHTML = `<div class="empty"><strong>Could not load skills</strong>${esc(error.message || "Request failed")}</div>`;
@@ -2835,80 +2840,92 @@
     /* ---------------------------------------------------------------- actions */
     $("#skills-list").addEventListener("click", async (event) => {
       const button = event.target.closest("[data-action]");
-      if (!button) return;
-      const action = button.dataset.action;
-      if (action === "toggle-group") {
-        const id = button.dataset.id;
-        if (state.expanded.has(id)) state.expanded.delete(id);
-        else state.expanded.add(id);
-        render();
-        return;
-      }
-      const groupId = button.dataset.group;
-      if (action === "add-skill") {
-        resourceForm({
-          title: "New skill",
-          endpoint: "/admin/skills",
-          fields: skillFields,
-          item: groupId ? { category_id: Number(groupId) } : {},
-          wide: true,
-          after: load,
-        });
-        return;
-      }
-      if (action === "edit-group") {
-        const group = state.groups.find((g) => String(g.id) === button.dataset.id);
-        if (group) resourceForm({
-          title: "Edit skill group",
-          endpoint: "/admin/skill-categories",
-          fields: groupFields,
-          item: group,
-          wide: true,
-          after: load,
-        });
-        return;
-      }
-      if (action === "delete-group") {
-        const group = state.groups.find((g) => String(g.id) === button.dataset.id);
-        if (!group) return;
-        const skillsCount = groupSkills(group.id).length;
-        const message = skillsCount
-          ? `Delete the skill group “${esc(group.name)}” and its ${skillsCount} skill(s)? Everything in the group will be removed.`
-          : `Delete the skill group “${esc(group.name)}”?`;
-        if (!(await confirmAction(message))) return;
-        try {
-          await api.del(`/admin/skill-categories/${button.dataset.id}`);
-          toast("Group deleted", "success");
-          load();
-        } catch (error) {
-          toast(error.message || "Delete failed", "error");
+      if (button) {
+        const action = button.dataset.action;
+        if (action === "toggle-group") {
+          const id = button.dataset.id;
+          if (state.expanded.has(id)) state.expanded.delete(id);
+          else state.expanded.add(id);
+          render();
+          return;
+        }
+        const groupId = button.dataset.group;
+        if (action === "add-skill") {
+          resourceForm({
+            title: "New skill",
+            endpoint: "/admin/skills",
+            fields: skillFields,
+            item: groupId ? { category_id: Number(groupId) } : {},
+            wide: true,
+            after: load,
+          });
+          return;
+        }
+        if (action === "edit-group") {
+          const group = state.groups.find((g) => String(g.id) === button.dataset.id);
+          if (group) resourceForm({
+            title: "Edit skill group",
+            endpoint: "/admin/skill-categories",
+            fields: groupFields,
+            item: group,
+            wide: true,
+            after: load,
+          });
+          return;
+        }
+        if (action === "delete-group") {
+          const group = state.groups.find((g) => String(g.id) === button.dataset.id);
+          if (!group) return;
+          const skillsCount = groupSkills(group.id).length;
+          const message = skillsCount
+            ? `Delete the skill group “${esc(group.name)}” and its ${skillsCount} skill(s)? Everything in the group will be removed.`
+            : `Delete the skill group “${esc(group.name)}”?`;
+          if (!(await confirmAction(message))) return;
+          try {
+            await api.del(`/admin/skill-categories/${button.dataset.id}`);
+            toast("Group deleted", "success");
+            load();
+          } catch (error) {
+            toast(error.message || "Delete failed", "error");
+          }
+          return;
+        }
+        if (action === "edit-skill") {
+          const skill = state.skills.find((s) => String(s.id) === button.dataset.id);
+          if (skill) resourceForm({
+            title: "Edit skill",
+            endpoint: "/admin/skills",
+            fields: skillFields,
+            item: skill,
+            wide: true,
+            after: load,
+          });
+          return;
+        }
+        if (action === "delete-skill") {
+          const skill = state.skills.find((s) => String(s.id) === button.dataset.id);
+          if (!skill) return;
+          if (!(await confirmAction(`Delete the skill “${esc(skill.name)}”?`))) return;
+          try {
+            await api.del(`/admin/skills/${button.dataset.id}`);
+            toast("Skill deleted", "success");
+            load();
+          } catch (error) {
+            toast(error.message || "Delete failed", "error");
+          }
+          return;
         }
         return;
       }
-      if (action === "edit-skill") {
-        const skill = state.skills.find((s) => String(s.id) === button.dataset.id);
-        if (skill) resourceForm({
-          title: "Edit skill",
-          endpoint: "/admin/skills",
-          fields: skillFields,
-          item: skill,
-          wide: true,
-          after: load,
-        });
-        return;
-      }
-      if (action === "delete-skill") {
-        const skill = state.skills.find((s) => String(s.id) === button.dataset.id);
-        if (!skill) return;
-        if (!(await confirmAction(`Delete the skill “${esc(skill.name)}”?`))) return;
-        try {
-          await api.del(`/admin/skills/${button.dataset.id}`);
-          toast("Skill deleted", "success");
-          load();
-        } catch (error) {
-          toast(error.message || "Delete failed", "error");
+      const header = event.target.closest(".group-header");
+      if (header && !event.target.closest("button")) {
+        const section = header.closest(".skill-group-section[data-id]");
+        if (section) {
+          const id = section.dataset.id;
+          if (state.expanded.has(id)) state.expanded.delete(id);
+          else state.expanded.add(id);
+          render();
         }
-        return;
       }
     });
 

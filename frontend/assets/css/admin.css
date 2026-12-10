@@ -443,12 +443,13 @@
 .skill-group-section.drop-before { box-shadow: inset 0 3px 0 var(--accent); }
 .skill-group-section.drop-after { box-shadow: inset 0 -3px 0 var(--accent); }
 #skills-list.is-reordering { user-select: none; }
-.group-header { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; padding: 0.7rem 1rem; border-bottom: 1px solid var(--line); cursor: default; background: color-mix(in srgb, var(--panel-2) 45%, transparent); }
+.group-header { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; padding: 0.7rem 1rem; border-bottom: 1px solid var(--line); cursor: pointer; background: color-mix(in srgb, var(--panel-2) 45%, transparent); }
 .group-header[aria-expanded="true"] ~ .group-body { display: block; }
+.group-header:not([aria-expanded="true"]) ~ .group-body { display: none; }
 .group-header button { background: transparent; border: 0; color: var(--muted); cursor: pointer; padding: 0.15rem 0.4rem; border-radius: 6px; font-size: 0.8rem; }
 .group-header button:hover { color: var(--text); background: color-mix(in srgb, var(--panel-2) 60%, transparent); }
 .group-header button:disabled { opacity: 0.4; cursor: not-allowed; }
-.group-header [data-action="toggle-group"] { font-size: 0.7rem; line-height: 1; padding: 0.18rem 0.45rem; }
+.group-header [data-action="toggle-group"] { font-size: 0.85rem; line-height: 1; padding: 0.2rem 0.5rem; font-weight: 600; }
 .group-title { min-width: 0; flex: 1; }
 .group-title strong { display: block; font-size: 0.92rem; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .group-desc { font-size: 0.74rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 0.15rem; }
@@ -467,6 +468,8 @@
 .skill-row.drop-after { box-shadow: inset 0 -3px 0 var(--accent); }
 .skill-row:hover { background: color-mix(in srgb, var(--panel-2) 35%, transparent); border-color: var(--line-strong); }
 .skill-row .drag-handle { flex-shrink: 0; }
+.group-header .drag-handle { cursor: grab; touch-action: none; }
+.group-header .drag-handle:active { cursor: grabbing; }
 .skill-main { min-width: 0; flex: 1; overflow: hidden; }
 .skill-name { font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .skill-meta { font-size: 0.7rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 0.1rem; }
