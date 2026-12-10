@@ -18,6 +18,8 @@ from app.models import (
     ContactMessage,
     Education,
     Experience,
+    HandsOnLab,
+    HandsOnLabPlatform,
     NewsletterSubscriber,
     Notification,
     Profile,
@@ -42,6 +44,8 @@ from app.schemas import (
     CertificateSchema,
     EducationSchema,
     ExperienceSchema,
+    HandsOnLabPlatformSchema,
+    HandsOnLabSchema,
     MessageUpdateSchema,
     NotificationSchema,
     ProfileSchema,
@@ -49,6 +53,7 @@ from app.schemas import (
     ProjectSchema,
     ResearchSchema,
     SkillCategorySchema,
+    SkillReorderSchema,
     SkillSchema,
     TestimonialSchema,
     UserSchema,
@@ -159,6 +164,57 @@ def reorder_projects():
         "items": [project.to_dict() for project in ordered],
         "ordered_ids": ordered_ids,
     })
+
+
+@bp.put("/skill-categories/order")
+@auth_required("editor")
+def reorder_skill_categories():
+    payload = ProjectReorderSchema().load(request.get_json(silent=True) or {})
+    ordered_ids = payload["ordered_ids"]
+    if len(set(ordered_ids)) != len(ordered_ids):
+        raise ApiError("Each skill group can only appear once in the order")
+
+    categories = SkillCategory.query.with_for_update().all()
+    by_id = {category.id: category for category in categories}
+    missing_ids = [category_id for category_id in ordered_ids if category_id not in by_id]
+    if missing_ids:
+        raise NotFoundError("One or more skill groups could not be found")
+
+    for order, category_id in enumerate(ordered_ids, start=1):
+        by_id[category_id].display_order = order
+    db.session.commit()
+    log_activity(g.current_user.id, "skill_category.reorder", entity_type="skill_category",
+                 metadata={"ordered_ids": ordered_ids})
+    return success_response({"ordered_ids": ordered_ids})
+
+
+@bp.put("/skills/order")
+@auth_required("editor")
+def reorder_skills():
+    payload = SkillReorderSchema().load(request.get_json(silent=True) or {})
+    category_id = payload["category_id"]
+    ordered_ids = payload["ordered_ids"]
+    if len(set(ordered_ids)) != len(ordered_ids):
+        raise ApiError("Each skill can only appear once in the order")
+
+    category = db.session.get(SkillCategory, category_id)
+    if category is None:
+        raise NotFoundError("Skill group not found")
+
+    skills = Skill.query.filter(Skill.id.in_(ordered_ids)).with_for_update().all()
+    by_id = {skill.id: skill for skill in skills}
+    missing_ids = [skill_id for skill_id in ordered_ids if skill_id not in by_id]
+    if missing_ids:
+        raise NotFoundError("One or more skills could not be found")
+
+    for order, skill_id in enumerate(ordered_ids, start=1):
+        skill = by_id[skill_id]
+        skill.category_id = category_id
+        skill.display_order = order
+    db.session.commit()
+    log_activity(g.current_user.id, "skill.reorder", entity_type="skill",
+                 metadata={"category_id": category_id, "ordered_ids": ordered_ids})
+    return success_response({"category_id": category_id, "ordered_ids": ordered_ids})
 
 
 @bp.post("/projects")
@@ -809,6 +865,284 @@ _register_generic("certificates", ResourceConfig(
     default_sort="-issue_date", entity_type="certificate",
     after_create=_certificate_after_create,
 ))
+
+
+# ================================================================ hands-on lab platforms
+@bp.get("/hands-on-lab-platforms")
+@auth_required()
+def list_hands_on_lab_platforms():
+    query = HandsOnLabPlatform.query.filter(
+        HandsOnLabPlatform.is_deleted.is_(False)
+    )
+    search = request.args.get("q", "").strip()
+    if search:
+        like = f"%{search}%"
+        query = query.filter(
+            or_(
+                HandsOnLabPlatform.name.ilike(like),
+                HandsOnLabPlatform.description.ilike(like),
+            )
+        )
+    active = request.args.get("is_active")
+    if active in ("true", "false"):
+        query = query.filter(HandsOnLabPlatform.is_active.is_(active == "true"))
+    query = apply_sort(
+        query, HandsOnLabPlatform, default="display_order, name"
+    )
+    page, per_page = parse_pagination(default_per_page=20)
+    items, pagination = paginate_query(query, page, per_page)
+    return paginated_response(
+        [platform.to_dict() for platform in items], pagination
+    )
+
+
+@bp.post("/hands-on-lab-platforms")
+@auth_required("editor")
+def create_hands_on_lab_platform():
+    payload = HandsOnLabPlatformSchema().load(
+        request.get_json(silent=True) or {}
+    )
+    if HandsOnLabPlatform.query.filter_by(
+        name=payload["name"].strip()
+    ).filter(HandsOnLabPlatform.is_deleted.is_(False)).first():
+        raise ApiError(
+            "A platform with that name already exists",
+            status_code=409,
+            code="validation_error",
+        )
+    platform = HandsOnLabPlatform(
+        name=payload["name"].strip(),
+        slug=unique_slug(HandsOnLabPlatform, payload["name"].strip()),
+        website_url=payload.get("website_url"),
+        logo_url=payload.get("logo_url"),
+        description=payload.get("description"),
+        is_active=payload.get("is_active", True),
+        display_order=payload.get("display_order", 0),
+    )
+    db.session.add(platform)
+    db.session.commit()
+    log_activity(
+        g.current_user.id,
+        "hands_on_lab_platform.create",
+        entity_type="hands_on_lab_platform",
+        entity_id=platform.id,
+    )
+    return success_response(platform.to_dict(), status=201)
+
+
+@bp.get("/hands-on-lab-platforms/<int:platform_id>")
+@auth_required()
+def get_hands_on_lab_platform(platform_id):
+    platform = _hands_on_lab_platform_or_404(platform_id)
+    return success_response(platform.to_dict())
+
+
+@bp.put("/hands-on-lab-platforms/<int:platform_id>")
+@auth_required("editor")
+def update_hands_on_lab_platform(platform_id):
+    platform = _hands_on_lab_platform_or_404(platform_id)
+    raw = request.get_json(silent=True) or {}
+    payload = HandsOnLabPlatformSchema().load(raw, partial=True)
+    payload = {key: value for key, value in payload.items() if key in raw}
+    if "name" in payload and payload["name"].strip() != platform.name:
+        existing = (
+            HandsOnLabPlatform.query.filter_by(
+                name=payload["name"].strip()
+            )
+            .filter(HandsOnLabPlatform.id != platform.id)
+            .filter(HandsOnLabPlatform.is_deleted.is_(False))
+            .first()
+        )
+        if existing:
+            raise ApiError(
+                "A platform with that name already exists",
+                status_code=409,
+                code="validation_error",
+            )
+        platform.name = payload["name"].strip()
+        platform.slug = unique_slug(
+            HandsOnLabPlatform, payload["name"].strip(), current_id=platform.id
+        )
+    for key in (
+        "website_url", "logo_url", "description", "is_active", "display_order",
+    ):
+        if key in payload:
+            setattr(platform, key, payload[key])
+    db.session.commit()
+    log_activity(
+        g.current_user.id,
+        "hands_on_lab_platform.update",
+        entity_type="hands_on_lab_platform",
+        entity_id=platform.id,
+    )
+    return success_response(platform.to_dict())
+
+
+@bp.delete("/hands-on-lab-platforms/<int:platform_id>")
+@auth_required("editor")
+def delete_hands_on_lab_platform(platform_id):
+    platform = _hands_on_lab_platform_or_404(platform_id)
+    linked_labs = (
+        HandsOnLab.query.filter_by(
+            platform_id=platform_id, is_deleted=False
+        ).count()
+    )
+    if linked_labs > 0:
+        raise ApiError(
+            f"Cannot delete platform: {linked_labs} lab(s) are linked to it. "
+            "Reassign or delete the labs first.",
+            status_code=400,
+            code="validation_error",
+        )
+    platform.soft_delete()
+    db.session.commit()
+    log_activity(
+        g.current_user.id,
+        "hands_on_lab_platform.delete",
+        entity_type="hands_on_lab_platform",
+        entity_id=platform.id,
+    )
+    return success_response({"message": "Platform deleted"})
+
+
+def _hands_on_lab_platform_or_404(platform_id: int) -> HandsOnLabPlatform:
+    platform = (
+        HandsOnLabPlatform.query.filter_by(id=platform_id)
+        .filter(HandsOnLabPlatform.is_deleted.is_(False))
+        .first()
+    )
+    if platform is None:
+        raise NotFoundError("Platform not found")
+    return platform
+
+
+# ================================================================ hands-on labs
+@bp.get("/hands-on-labs")
+@auth_required()
+def list_hands_on_labs():
+    query = HandsOnLab.query.filter(HandsOnLab.is_deleted.is_(False))
+    search = request.args.get("q", "").strip()
+    if search:
+        like = f"%{search}%"
+        query = query.filter(
+            or_(
+                HandsOnLab.name.ilike(like),
+                HandsOnLab.category.ilike(like),
+                HandsOnLab.difficulty.ilike(like),
+            )
+        )
+    platform = request.args.get("platform")
+    if platform:
+        query = query.filter(HandsOnLab.platform_id == int(platform))
+    category = request.args.get("category")
+    if category:
+        query = query.filter(HandsOnLab.category == category)
+    difficulty = request.args.get("difficulty")
+    if difficulty:
+        query = query.filter(HandsOnLab.difficulty == difficulty)
+    featured = request.args.get("featured")
+    if featured in ("true", "false"):
+        query = query.filter(HandsOnLab.featured.is_(featured == "true"))
+    status = request.args.get("status")
+    if status:
+        query = query.filter(HandsOnLab.status == status)
+    query = apply_sort(
+        query, HandsOnLab, default="-featured, display_order, -completion_date, id"
+    )
+    page, per_page = parse_pagination(default_per_page=20)
+    items, pagination = paginate_query(query, page, per_page)
+    return paginated_response([lab.to_dict() for lab in items], pagination)
+
+
+@bp.post("/hands-on-labs")
+@auth_required("editor")
+def create_hands_on_lab():
+    payload = HandsOnLabSchema().load(request.get_json(silent=True) or {})
+    lab = HandsOnLab(
+        name=payload["name"],
+        platform_id=payload.get("platform_id"),
+        category=payload.get("category"),
+        difficulty=payload.get("difficulty", "beginner"),
+        short_description=payload.get("short_description"),
+        detailed_description=payload.get("detailed_description"),
+        skills_practised=payload.get("skills_practised") or [],
+        completion_date=payload.get("completion_date"),
+        lab_url=payload.get("lab_url"),
+        proof_url=payload.get("proof_url"),
+        screenshot_url=payload.get("screenshot_url"),
+        featured=payload.get("featured", False),
+        status=payload.get("status", "draft"),
+        display_order=payload.get("display_order", 0),
+    )
+    db.session.add(lab)
+    db.session.commit()
+    log_activity(
+        g.current_user.id,
+        "hands_on_lab.create",
+        entity_type="hands_on_lab",
+        entity_id=lab.id,
+    )
+    return success_response(lab.to_dict(detail=True), status=201)
+
+
+@bp.get("/hands-on-labs/<int:lab_id>")
+@auth_required()
+def get_hands_on_lab(lab_id):
+    lab = _hands_on_lab_or_404(lab_id)
+    return success_response(lab.to_dict(detail=True))
+
+
+@bp.put("/hands-on-labs/<int:lab_id>")
+@auth_required("editor")
+def update_hands_on_lab(lab_id):
+    lab = _hands_on_lab_or_404(lab_id)
+    raw = request.get_json(silent=True) or {}
+    payload = HandsOnLabSchema().load(raw, partial=True)
+    payload = {key: value for key, value in payload.items() if key in raw}
+    for key in (
+        "name", "platform_id", "category", "difficulty", "short_description",
+        "detailed_description", "skills_practised", "completion_date",
+        "lab_url", "proof_url", "screenshot_url", "featured", "status",
+        "display_order",
+    ):
+        if key in payload:
+            setattr(lab, key, payload[key])
+    db.session.commit()
+    log_activity(
+        g.current_user.id,
+        "hands_on_lab.update",
+        entity_type="hands_on_lab",
+        entity_id=lab.id,
+    )
+    return success_response(lab.to_dict(detail=True))
+
+
+@bp.delete("/hands-on-labs/<int:lab_id>")
+@auth_required("editor")
+def delete_hands_on_lab(lab_id):
+    lab = _hands_on_lab_or_404(lab_id)
+    lab.soft_delete()
+    db.session.commit()
+    log_activity(
+        g.current_user.id,
+        "hands_on_lab.delete",
+        entity_type="hands_on_lab",
+        entity_id=lab.id,
+    )
+    return success_response({"message": "Lab deleted"})
+
+
+def _hands_on_lab_or_404(lab_id: int) -> HandsOnLab:
+    lab = (
+        HandsOnLab.query.filter_by(id=lab_id)
+        .filter(HandsOnLab.is_deleted.is_(False))
+        .first()
+    )
+    if lab is None:
+        raise NotFoundError("Lab not found")
+    return lab
+
+
 _register_generic("blog-categories", ResourceConfig(
     model=BlogCategory, schema=BlogCategorySchema,
     search_fields=["name"], slug_source="name",

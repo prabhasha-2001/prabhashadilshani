@@ -131,6 +131,15 @@ class ProjectReorderSchema(Schema):
     )
 
 
+class SkillReorderSchema(Schema):
+    category_id = fields.Int(required=True, validate=validate.Range(min=1))
+    ordered_ids = fields.List(
+        fields.Int(strict=True, validate=validate.Range(min=1)),
+        required=True,
+        validate=validate.Length(min=1),
+    )
+
+
 class CertificateSchema(Schema):
     title = fields.Str(required=True, validate=validate.Length(min=2, max=255))
     issuer = fields.Str(required=True, validate=validate.Length(min=2, max=255))

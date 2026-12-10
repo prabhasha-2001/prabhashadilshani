@@ -203,3 +203,94 @@ def test_settings_update_and_activity_log(client, auth):
 def test_docs_endpoints(client):
     assert client.get("/api/openapi.json").status_code == 200
     assert client.get("/api/docs").status_code == 200
+
+
+def _create_category(client, auth, name, order=0):
+    response = client.post(
+        "/api/v1/admin/skill-categories",
+        headers=auth,
+        json={"name": name, "display_order": order},
+    )
+    assert response.status_code == 201, response.get_json()
+    return response.get_json()["data"]
+
+
+def _create_skill(client, auth, category_id, name, order=0, proficiency=None):
+    payload = {"category_id": category_id, "name": name, "display_order": order}
+    if proficiency is not None:
+        payload["proficiency"] = proficiency
+    response = client.post("/api/v1/admin/skills", headers=auth, json=payload)
+    assert response.status_code == 201, response.get_json()
+    return response.get_json()["data"]
+
+
+def test_skill_category_reorder_persists(client, auth):
+    c1 = _create_category(client, auth, "Alpha Group", 1)
+    c2 = _create_category(client, auth, "Beta Group", 2)
+    c3 = _create_category(client, auth, "Gamma Group", 3)
+
+    response = client.put(
+        "/api/v1/admin/skill-categories/order",
+        headers=auth,
+        json={"ordered_ids": [c3["id"], c1["id"], c2["id"]]},
+    )
+    assert response.status_code == 200, response.get_json()
+    assert response.get_json()["data"]["ordered_ids"] == [c3["id"], c1["id"], c2["id"]]
+
+    order_by_id = {}
+    for category_id in (c1["id"], c2["id"], c3["id"]):
+        item = client.get(
+            f"/api/v1/admin/skill-categories/{category_id}", headers=auth
+        ).get_json()["data"]
+        order_by_id[item["id"]] = item["display_order"]
+    assert order_by_id[c3["id"]] == 1
+    assert order_by_id[c1["id"]] == 2
+    assert order_by_id[c2["id"]] == 3
+
+
+def test_skill_reorder_within_group(client, auth):
+    group = _create_category(client, auth, "Order Group", 1)
+    s1 = _create_skill(client, auth, group["id"], "Skill A", 1)
+    s2 = _create_skill(client, auth, group["id"], "Skill B", 2)
+    s3 = _create_skill(client, auth, group["id"], "Skill C", 3)
+
+    response = client.put(
+        "/api/v1/admin/skills/order",
+        headers=auth,
+        json={"category_id": group["id"], "ordered_ids": [s3["id"], s1["id"], s2["id"]]},
+    )
+    assert response.status_code == 200, response.get_json()
+
+    listed = client.get(
+        f"/api/v1/admin/skills?category_id={group['id']}&per_page=100", headers=auth
+    ).get_json()["data"]
+    ids = [item["id"] for item in listed]
+    assert ids == [s3["id"], s1["id"], s2["id"]]
+
+
+def test_skill_move_between_groups(client, auth):
+    group_a = _create_category(client, auth, "Source Group", 1)
+    group_b = _create_category(client, auth, "Target Group", 2)
+    s1 = _create_skill(client, auth, group_a["id"], "Movable Skill", 1)
+    _create_skill(client, auth, group_b["id"], "Existing Target Skill", 1)
+
+    # Build the real target order: existing target skill then the moved skill.
+    target_skills = client.get(
+        f"/api/v1/admin/skills?category_id={group_b['id']}&per_page=100", headers=auth
+    ).get_json()["data"]
+    target_ids = [item["id"] for item in target_skills] + [s1["id"]]
+
+    response = client.put(
+        "/api/v1/admin/skills/order",
+        headers=auth,
+        json={"category_id": group_b["id"], "ordered_ids": target_ids},
+    )
+    assert response.status_code == 200, response.get_json()
+
+    moved = client.get(f"/api/v1/admin/skills/{s1['id']}", headers=auth).get_json()["data"]
+    assert moved["category_id"] == group_b["id"]
+
+    listed_b = client.get(
+        f"/api/v1/admin/skills?category_id={group_b['id']}&per_page=100", headers=auth
+    ).get_json()["data"]
+    assert [item["id"] for item in listed_b] == target_ids

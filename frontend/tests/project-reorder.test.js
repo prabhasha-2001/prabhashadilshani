@@ -37,6 +37,6 @@ test("admin project reorder styles show dragging and saving states", () => {
 });
 
 test("admin reorder assets use the updated cache version", () => {
-  assert.match(adminHtml, /admin\.js\?v=20261201b/);
-  assert.match(adminHtml, /admin\.css\?v=20261201b/);
+  assert.match(adminHtml, /admin\.js\?v=20261210a/);
+  assert.match(adminHtml, /admin\.css\?v=20261210a/);
 });

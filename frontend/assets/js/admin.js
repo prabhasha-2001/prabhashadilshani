@@ -87,10 +87,11 @@
         { key: "education", label: "Education" },
         { key: "experience", label: "Experience" },
         { key: "skills", label: "Skills" },
-        { key: "skill-categories", label: "Skill groups" },
         { key: "certificates", label: "Certificates" },
         { key: "testimonials", label: "Testimonials" },
         { key: "achievements", label: "Achievements" },
+        { key: "platforms", label: "Lab Platforms" },
+        { key: "labs", label: "Hands-on Labs" },
         { key: "taxonomy", label: "Categories & tags" }
       ]
     },
@@ -1470,6 +1471,49 @@
     }));
   }
 
+  const LAB_IMAGE_EXTENSIONS = new Set(["jpg", "jpeg", "png", "webp"]);
+  const LAB_IMAGE_MIME_TYPES = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp"]);
+  const LAB_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+
+  function labImageValidationError(file) {
+    if (!file) return "Choose a file first.";
+    if (!file.size) return "The selected file is empty.";
+    const extension = projectMediaExtension(file);
+    if (!LAB_IMAGE_EXTENSIONS.has(extension)) return "Only JPG, PNG and WebP images are allowed.";
+    if (file.size > LAB_IMAGE_MAX_BYTES) return `Image must be ${LAB_IMAGE_MAX_BYTES / (1024 * 1024)} MB or smaller.`;
+    if (file.type && !LAB_IMAGE_MIME_TYPES.has(file.type)) return "The file MIME type does not match its extension.";
+    return "";
+  }
+
+  function labImagesItems(item) {
+    const raw = Array.isArray(item?.images) ? item.images : [];
+    return raw.map((entry) => ({
+      id: entry.id,
+      url: entry.url || "",
+      filename: entry.filename || "Lab image",
+      isPrimary: Boolean(entry.is_primary),
+      display_order: entry.display_order ?? 0
+    }));
+  }
+
+  function labImagesGalleryHtml(items, version, title) {
+    const images = items.filter((entry) => Boolean(entry.url));
+    if (!images.length) return `<span class="project-media-empty">No images uploaded for this lab yet.</span>`;
+    return images
+      .map((entry) => {
+        const src = cacheBustUrl(entry.url, version);
+        return `<div class="lab-image-thumb${entry.isPrimary ? " is-primary" : ""}" style="order:${entry.display_order ?? 0}">
+          <img src="${esc(src)}" alt="${esc(entry.filename || title || "Lab image")}" loading="lazy" />
+          <span class="lab-image-thumb-label">${entry.isPrimary ? "Cover" : "Gallery"}</span>
+          <div class="lab-image-thumb-actions">
+            <button class="btn btn-ghost btn-sm" type="button" data-lab-image-primary="${esc(entry.id)}" ${entry.isPrimary || !canWrite() ? "disabled" : ""}>${entry.isPrimary ? "Cover" : "Set cover"}</button>
+            <button class="btn btn-ghost btn-sm danger" type="button" data-lab-image-remove="${esc(entry.id)}" ${canWrite() ? "" : "disabled"}>Remove</button>
+          </div>
+        </div>`;
+      })
+      .join("");
+  }
+
   function projectMediaGalleryHtml(items, version, title) {
     const images = items.filter((entry) => entry.type === "image");
     if (!images.length) return `<span class="project-media-empty">No images uploaded for this project yet.</span>`;
@@ -2064,6 +2108,31 @@
     { name: "is_visible", label: "Visible on site", type: "checkbox", default: true }
   ];
 
+  const platformFields = [
+    { name: "name", label: "Platform name", full: true },
+    { name: "website_url", label: "Website URL", type: "url", full: true },
+    { name: "logo_url", label: "Logo URL", type: "url", full: true },
+    { name: "description", label: "Description", type: "textarea", full: true, rows: 3 },
+    { name: "is_active", label: "Active", type: "checkbox" },
+    { name: "display_order", label: "Display order", type: "number", min: 0 }
+  ];
+
+  const labFields = [
+    { name: "name", label: "Lab name", full: true },
+    { name: "platform_id", label: "Platform", type: "select", optionsFrom: "/admin/hands-on-lab-platforms", allowEmpty: false },
+    { name: "category", label: "Category", placeholder: "e.g. Penetration Testing, Cloud, Networking" },
+    { name: "difficulty", label: "Difficulty", type: "select", options: [{ value: "beginner", label: "Beginner" }, { value: "easy", label: "Easy" }, { value: "medium", label: "Medium" }, { value: "hard", label: "Hard" }], allowEmpty: false },
+    { name: "short_description", label: "Short description", type: "textarea", rows: 2 },
+    { name: "detailed_description", label: "Detailed description", type: "textarea", rows: 4 },
+    { name: "skills_practised", label: "Skills practised", type: "tags", placeholder: "Comma-separated skills" },
+    { name: "completion_date", label: "Completion date", type: "date" },
+    { name: "lab_url", label: "Lab URL", type: "url", full: true },
+    { name: "proof_url", label: "Proof URL", type: "url", full: true },
+    { name: "featured", label: "Featured", type: "checkbox" },
+    { name: "status", label: "Status", type: "select", options: [{ value: "draft", label: "Draft" }, { value: "published", label: "Published" }], allowEmpty: false },
+    { name: "display_order", label: "Display order", type: "number", min: 0 }
+  ];
+
   const certificateFields = [
     { name: "title", label: "Title", full: true },
     { name: "issuer", label: "Issuer", full: true },
@@ -2636,21 +2705,451 @@
     ]
   });
 
-  ROUTES.skills = genericResource({
-    title: "Skills",
-    singular: "skill",
-    description: "Skills grouped by category with optional proficiency.",
-    endpoint: "/admin/skills",
-    fields: skillFields,
-    filters: [{ key: "visible", label: "Visibility", options: [{ value: "true", label: "Visible" }, { value: "false", label: "Hidden" }] }],
-    columns: [
-      { label: "Skill", render: (item) => `<div class="cell-title">${esc(item.name)}</div><div class="cell-sub">${esc(item.icon || "")}</div>` },
-      { label: "Category", render: (item) => esc(item.category?.name || item.category_id || "—") },
-      { label: "Proficiency", render: (item) => (item.proficiency == null ? "—" : `${esc(item.proficiency)}%`) },
-      { label: "Featured", render: (item) => boolBadge(item.is_featured, ["Yes", "—"]) },
-      { label: "Visible", render: (item) => boolBadge(item.is_visible, ["Visible", "Hidden"], "success") }
-    ]
-  });
+  ROUTES.skills = async function skills() {
+    const state = { groups: [], skills: [], q: "", expanded: new Set() };
+    const groupFields = [
+      { name: "name", label: "Group name", full: true },
+      { name: "description", label: "Description", type: "textarea", full: true, rows: 2 },
+      { name: "display_order", label: "Display order", type: "number", min: 0 }
+    ];
+
+    view.innerHTML = `
+      <div class="view-head">
+        <div><h1>Skills</h1><p>Manage skill groups and the skills within them. Drag groups or skills to reorder.</p></div>
+        <div class="view-actions">
+          <span class="reorder-status" id="skills-reorder-status" role="status" aria-live="polite">Drag groups or skills to reorder</span>
+          ${canWrite() ? `<button class="btn btn-primary btn-sm" type="button" id="skills-new-group">+ New group</button>` : ""}
+        </div>
+      </div>
+      <div class="panel">
+        <div class="filter-bar">
+          <div class="search-field">⌕ <input type="search" id="skills-search" placeholder="Search groups and skills…" /></div>
+          <span class="result-count" id="skills-count"></span>
+          <span class="note" id="skills-search-note"></span>
+        </div>
+        <div id="skills-list"></div>
+      </div>`;
+
+    function groupSkills(groupId) {
+      return (state.skills || [])
+        .filter((skill) => String(skill.category_id) === String(groupId))
+        .sort((a, b) => (a.display_order || 0) - (b.display_order || 0) || String(a.name || "").localeCompare(String(b.name || "")));
+    }
+
+    function matchesQuery(item, term) {
+      const t = (term || "").toLowerCase();
+      return t ? String(item.name || "").toLowerCase().includes(t) : true;
+    }
+
+    function visibleGroups() {
+      const term = state.q.trim();
+      if (!term) return state.groups.slice();
+      return state.groups.filter((group) => matchesQuery(group, term) || groupSkills(group.id).some((skill) => matchesQuery(skill, term)));
+    }
+
+    function renderSkillRow(skill, groupId) {
+      const prof = skill.proficiency == null ? "—" : `${skill.proficiency}%`;
+      const icon = skill.icon ? `${esc(skill.icon)} ` : "";
+      const featured = skill.is_featured ? `<span class="badge badge-success">Featured</span>` : "";
+      const visible = skill.is_visible ? `<span class="badge badge-success">Visible</span>` : `<span class="badge badge-muted">Hidden</span>`;
+      return `
+        <div class="skill-row" data-id="${skill.id}" data-group="${groupId}">
+          <button class="drag-handle" type="button" data-drag-handle data-kind="skill" data-id="${skill.id}" aria-label="Drag skill to reorder" ${!canWrite() ? "disabled" : ""}>⋮⋮</button>
+          <div class="skill-main">
+            <div class="skill-name">${esc(skill.name)}</div>
+            <div class="skill-meta">${icon}${esc(prof)}${featured}${visible}</div>
+          </div>
+          <div class="skill-actions">
+            ${canWrite() ? `<button type="button" data-action="edit-skill" data-id="${skill.id}">Edit</button>` : ""}
+            ${canWrite() ? `<button type="button" class="danger" data-action="delete-skill" data-id="${skill.id}">Delete</button>` : ""}
+          </div>
+        </div>`;
+    }
+
+    function render() {
+      const list = $("#skills-list");
+      const count = $("#skills-count");
+      const note = $("#skills-search-note");
+      const term = state.q.trim();
+      const groups = visibleGroups();
+      if (term) {
+        state.groups.forEach((group) => {
+          if (!state.expanded.has(group.id) && !matchesQuery(group, term) && groupSkills(group.id).some((skill) => matchesQuery(skill, term))) {
+            state.expanded.add(group.id);
+          }
+        });
+      }
+      count.textContent = `${groups.length} group${groups.length !== 1 ? "s" : ""}`;
+      if (note) note.textContent = term ? (groups.length ? `Showing matches for “${esc(term)}”` : `No matches for “${esc(term)}”.`) : "";
+
+      if (!state.groups.length) {
+        list.innerHTML = `<div class="empty"><strong>No skill groups yet</strong>${canWrite() ? " Add the first group to get started." : ""}</div>`;
+        return;
+      }
+      if (!groups.length) {
+        list.innerHTML = `<div class="empty"><strong>No matches</strong>${term ? `No groups or skills match “${esc(term)}”.` : ""}</div>`;
+        return;
+      }
+
+      list.innerHTML = groups.map((group) => {
+        const skills = groupSkills(group.id);
+        const expanded = state.expanded.has(group.id);
+        return `
+          <div class="skill-group-section" data-id="${group.id}" data-order="${group.display_order || 0}">
+            <div class="group-header" role="button" aria-expanded="${expanded}" aria-label="${esc(group.name)} group">
+              <button class="drag-handle" type="button" data-drag-handle data-kind="group" data-id="${group.id}" aria-label="Drag group to reorder" ${!canWrite() ? "disabled" : ""}>⋮⋮</button>
+              <button type="button" data-action="toggle-group" data-id="${group.id}" aria-label="${expanded ? "Collapse" : "Expand"} ${esc(group.name)}">${expanded ? "▾" : "▸"}</button>
+              <div class="group-title"><strong>${esc(group.name)}</strong>${group.description ? `<span class="group-desc">${esc(group.description)}</span>` : ""}</div>
+              <div class="group-meta"><span class="badge">${skills.length} skill${skills.length !== 1 ? "s" : ""}</span><span class="group-order">#${group.display_order || 0}</span></div>
+              <div class="group-actions">
+                ${canWrite() ? `<button type="button" data-action="add-skill" data-group="${group.id}">+ Add skill</button>` : ""}
+                ${canWrite() ? `<button type="button" data-action="edit-group" data-id="${group.id}">Edit</button>` : ""}
+                ${canWrite() ? `<button type="button" class="danger" data-action="delete-group" data-id="${group.id}">Delete</button>` : ""}
+              </div>
+            </div>
+            <div class="group-body" id="skills-body-${group.id}" ${!expanded ? "hidden" : ""}>
+              <div class="skill-list" data-group-id="${group.id}">
+                ${skills.length ? skills.map((skill) => renderSkillRow(skill, group.id)).join("") : `<div class="empty-skill"><span class="muted">No skills yet</span>${canWrite() ? `<button type="button" data-action="add-skill" data-group="${group.id}">+ Add the first skill</button>` : ""}</div>`}
+              </div>
+            </div>
+          </div>`;
+      }).join("");
+    }
+
+    async function load() {
+      const list = $("#skills-list");
+      list.innerHTML = `<div class="empty"><strong>Loading skills…</strong></div>`;
+      try {
+        const [cats, skillsRes] = await Promise.all([
+          api.get("/admin/skill-categories?per_page=100"),
+          api.get("/admin/skills?per_page=100"),
+        ]);
+        state.groups = (cats.data || []).sort((a, b) => (a.display_order || 0) - (b.display_order || 0) || String(a.name || "").localeCompare(String(b.name || "")));
+        state.skills = skillsRes.data || [];
+        render();
+      } catch (error) {
+        list.innerHTML = `<div class="empty"><strong>Could not load skills</strong>${esc(error.message || "Request failed")}</div>`;
+      }
+    }
+
+    /* ---------------------------------------------------------------- actions */
+    $("#skills-list").addEventListener("click", async (event) => {
+      const button = event.target.closest("[data-action]");
+      if (!button) return;
+      const action = button.dataset.action;
+      if (action === "toggle-group") {
+        const id = button.dataset.id;
+        if (state.expanded.has(id)) state.expanded.delete(id);
+        else state.expanded.add(id);
+        render();
+        return;
+      }
+      const groupId = button.dataset.group;
+      if (action === "add-skill") {
+        resourceForm({
+          title: "New skill",
+          endpoint: "/admin/skills",
+          fields: skillFields,
+          item: groupId ? { category_id: Number(groupId) } : {},
+          wide: true,
+          after: load,
+        });
+        return;
+      }
+      if (action === "edit-group") {
+        const group = state.groups.find((g) => String(g.id) === button.dataset.id);
+        if (group) resourceForm({
+          title: "Edit skill group",
+          endpoint: "/admin/skill-categories",
+          fields: groupFields,
+          item: group,
+          wide: true,
+          after: load,
+        });
+        return;
+      }
+      if (action === "delete-group") {
+        const group = state.groups.find((g) => String(g.id) === button.dataset.id);
+        if (!group) return;
+        const skillsCount = groupSkills(group.id).length;
+        const message = skillsCount
+          ? `Delete the skill group “${esc(group.name)}” and its ${skillsCount} skill(s)? Everything in the group will be removed.`
+          : `Delete the skill group “${esc(group.name)}”?`;
+        if (!(await confirmAction(message))) return;
+        try {
+          await api.del(`/admin/skill-categories/${button.dataset.id}`);
+          toast("Group deleted", "success");
+          load();
+        } catch (error) {
+          toast(error.message || "Delete failed", "error");
+        }
+        return;
+      }
+      if (action === "edit-skill") {
+        const skill = state.skills.find((s) => String(s.id) === button.dataset.id);
+        if (skill) resourceForm({
+          title: "Edit skill",
+          endpoint: "/admin/skills",
+          fields: skillFields,
+          item: skill,
+          wide: true,
+          after: load,
+        });
+        return;
+      }
+      if (action === "delete-skill") {
+        const skill = state.skills.find((s) => String(s.id) === button.dataset.id);
+        if (!skill) return;
+        if (!(await confirmAction(`Delete the skill “${esc(skill.name)}”?`))) return;
+        try {
+          await api.del(`/admin/skills/${button.dataset.id}`);
+          toast("Skill deleted", "success");
+          load();
+        } catch (error) {
+          toast(error.message || "Delete failed", "error");
+        }
+        return;
+      }
+    });
+
+    $("#skills-new-group")?.addEventListener("click", () =>
+      resourceForm({ title: "New skill group", endpoint: "/admin/skill-categories", fields: groupFields, wide: true, after: load })
+    );
+
+    let searchTimer = null;
+    $("#skills-search")?.addEventListener("input", (event) => {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => {
+        state.q = event.target.value.trim();
+        render();
+      }, 280);
+    });
+
+    /* ---------------------------------------------------------------- drag and drop */
+    let dragState = null;
+
+    function setDragStatus(message, tone = "") {
+      const el = $("#skills-reorder-status");
+      if (!el) return;
+      el.textContent = message;
+      el.classList.toggle("is-saving", tone === "saving");
+      el.classList.toggle("is-success", tone === "success");
+      el.classList.toggle("is-error", tone === "error");
+    }
+
+    function clearDragVisuals() {
+      if (!dragState) return;
+      $("#skills-list").classList.remove("is-reordering");
+      $$(".skill-row.is-dragging, .skill-group-section.is-dragging, .skill-row.drop-before, .skill-row.drop-after, .skill-group-section.drop-before, .skill-group-section.drop-after").forEach((el) => {
+        el.classList.remove("is-dragging", "drop-before", "drop-after");
+        el.style.transform = "";
+      });
+      dragState = null;
+    }
+
+    function containerRects(selector) {
+      const rects = new Map();
+      $$(selector).forEach((el) => { rects.set(el.dataset.id, el.getBoundingClientRect()); });
+      return rects;
+    }
+
+    async function commitDrag() {
+      if (!dragState) return;
+      const { kind, items, finalItems } = dragState;
+      const next = finalItems || items;
+      if (kind === "group") {
+        const orderedIds = next.map((item) => Number(item.id));
+        if (orderedIds.join(",") === items.map((item) => String(item.id)).join(",")) {
+          clearDragVisuals();
+          setDragStatus("Drag groups to reorder");
+          return;
+        }
+        setDragStatus("Saving group order…", "saving");
+        try {
+          await api.put("/admin/skill-categories/order", { ordered_ids: orderedIds });
+          setDragStatus("Group order saved", "success");
+          load();
+        } catch (error) {
+          setDragStatus("Group order not saved", "error");
+          toast(error.message || "Could not save group order", "error");
+        } finally {
+          setTimeout(() => setDragStatus("Drag groups to reorder"), 1200);
+        }
+        return;
+      }
+      // skill
+      const targetGroupId = dragState.targetGroupId || dragState.groupId;
+      let orderedIds;
+      if (String(targetGroupId) === String(dragState.groupId)) {
+        orderedIds = (dragState.finalItems || dragState.items).map((item) => Number(item.id));
+      } else {
+        // Cross-group move: target group's existing skills, then the moved skill appended.
+        const targetSkills = (state.skills || [])
+          .filter((s) => String(s.category_id) === String(targetGroupId))
+          .sort((a, b) => (a.display_order || 0) - (b.display_order || 0) || String(a.name || "").localeCompare(String(b.name || "")))
+          .map((s) => Number(s.id));
+        orderedIds = [...targetSkills, Number(dragState.id)];
+      }
+      setDragStatus("Saving skill order…", "saving");
+      try {
+        await api.put("/admin/skills/order", { category_id: Number(targetGroupId), ordered_ids: orderedIds });
+        setDragStatus("Skill order saved", "success");
+        load();
+      } catch (error) {
+        setDragStatus("Skill order not saved", "error");
+        toast(error.message || "Could not save skill order", "error");
+      } finally {
+        setTimeout(() => setDragStatus("Drag skills to reorder"), 1200);
+      }
+    }
+
+    function startDrag(event) {
+      const handle = event.target.closest("[data-drag-handle]");
+      if (!handle || dragState || event.button !== 0) return;
+      const kind = handle.dataset.kind;
+      const id = handle.dataset.id;
+      let row, items, from, containerSelector;
+      if (kind === "group") {
+        row = handle.closest(".skill-group-section[data-id]");
+        if (!row) return;
+        items = groupSections().map((el) => ({ id: el.dataset.id, el }));
+        from = items.findIndex((entry) => entry.id === id);
+        containerSelector = ".skill-group-section[data-id]";
+      } else {
+        row = handle.closest(".skill-row[data-id]");
+        if (!row) return;
+        const groupId = row.dataset.group;
+        const list = $(`.skill-list[data-group-id="${groupId}"]`);
+        if (!list) return;
+        items = Array.from(list.querySelectorAll(".skill-row[data-id]")).map((el) => ({ id: el.dataset.id, el }));
+        from = items.findIndex((entry) => entry.id === id);
+        containerSelector = `.skill-list[data-group-id="${groupId}"] .skill-row[data-id]`;
+        if (from < 0) return;
+      }
+      if (from < 0) return;
+      event.preventDefault();
+      try { handle.setPointerCapture(event.pointerId); } catch (_error) { /* noop */ }
+      const baseRects = containerRects(containerSelector);
+      dragState = {
+        pointerId: event.pointerId,
+        kind,
+        id,
+        handle,
+        row,
+        items,
+        from,
+        startY: event.clientY,
+        startX: event.clientX,
+        rowHeight: row.getBoundingClientRect().height || 52,
+        moved: false,
+        finalItems: items.slice(),
+        baseRects,
+        groupId: kind === "skill" ? row.dataset.group : null,
+        targetGroupId: kind === "skill" ? row.dataset.group : null,
+      };
+      row.classList.add("is-dragging");
+      $("#skills-list").classList.add("is-reordering");
+      setDragStatus(kind === "group" ? "Drag group to reorder" : "Drag skill to reorder");
+    }
+
+    function moveDrag(event) {
+      if (!dragState || event.pointerId !== dragState.pointerId) return;
+      event.preventDefault();
+      const deltaY = event.clientY - dragState.startY;
+      if (Math.abs(deltaY) > 4 || Math.abs(event.clientX - dragState.startX) > 4) dragState.moved = true;
+      if (!dragState.moved) return;
+      dragState.row.style.transform = `translateY(${deltaY}px)`;
+
+      if (dragState.kind === "group") {
+        const rows = groupSections().filter((el) => el !== dragState.row);
+        let target = rows.length;
+        for (let index = 0; index < rows.length; index += 1) {
+          const rect = dragState.baseRects.get(rows[index].dataset.id);
+          if (rect && event.clientY < rect.top + rect.height / 2) { target = index; break; }
+        }
+        rows.forEach((row) => row.classList.remove("drop-before", "drop-after"));
+        if (rows.length) {
+          const anchor = target < rows.length ? rows[target] : rows[rows.length - 1];
+          anchor.classList.add(target < rows.length ? "drop-before" : "drop-after");
+        }
+        const others = dragState.items.filter((_item, index) => index !== dragState.from);
+        let insertAt = dragState.from;
+        if (rows.length) {
+          const anchor = target < rows.length ? rows[target] : rows[rows.length - 1];
+          const anchorIndex = others.findIndex((item) => item.id === anchor.dataset.id);
+          insertAt = target < rows.length ? anchorIndex : anchorIndex + 1;
+        }
+        const finalItems = others.slice();
+        finalItems.splice(Math.max(0, Math.min(insertAt, others.length)), 0, dragState.items[dragState.from]);
+        dragState.finalItems = finalItems;
+      } else {
+        // skill: reorder within group, detect cross-group move target
+        const list = $(`.skill-list[data-group-id="${dragState.groupId}"]`);
+        const rows = list ? Array.from(list.querySelectorAll(".skill-row[data-id]")).filter((el) => el !== dragState.row) : [];
+        let target = rows.length;
+        for (let index = 0; index < rows.length; index += 1) {
+          const rect = dragState.baseRects.get(rows[index].dataset.id);
+          if (rect && event.clientY < rect.top + rect.height / 2) { target = index; break; }
+        }
+        rows.forEach((row) => row.classList.remove("drop-before", "drop-after"));
+        if (rows.length) {
+          const anchor = target < rows.length ? rows[target] : rows[rows.length - 1];
+          anchor.classList.add(target < rows.length ? "drop-before" : "drop-after");
+        }
+        const others = dragState.items.filter((_item, index) => index !== dragState.from);
+        let insertAt = dragState.from;
+        if (rows.length) {
+          const anchor = target < rows.length ? rows[target] : rows[rows.length - 1];
+          const anchorIndex = others.findIndex((item) => item.id === anchor.dataset.id);
+          insertAt = target < rows.length ? anchorIndex : anchorIndex + 1;
+        }
+        const finalItems = others.slice();
+        finalItems.splice(Math.max(0, Math.min(insertAt, others.length)), 0, dragState.items[dragState.from]);
+        dragState.finalItems = finalItems;
+
+        // Cross-group move target detection
+        const draggedRect = dragState.row.getBoundingClientRect();
+        dragState.row.style.display = "none";
+        const under = document.elementFromPoint(event.clientX, event.clientY);
+        dragState.row.style.display = "";
+        let targetGroupId = dragState.groupId;
+        if (under) {
+          const header = under.closest(".group-header");
+          const section = under.closest(".skill-group-section[data-id]");
+          if (section && String(section.dataset.id) !== String(dragState.groupId)) targetGroupId = section.dataset.id;
+          else if (header) {
+            const section = header.closest(".skill-group-section[data-id]");
+            if (section && String(section.dataset.id) !== String(dragState.groupId)) targetGroupId = section.dataset.id;
+          }
+        }
+        dragState.targetGroupId = targetGroupId;
+
+        $$(".skill-row.drop-before, .skill-row.drop-after").forEach((row) => row.classList.remove("drop-before", "drop-after"));
+      }
+    }
+
+    function endDrag(event) {
+      if (!dragState || event.pointerId !== dragState.pointerId) return;
+      try { dragState.handle.releasePointerCapture(event.pointerId); } catch (_error) { /* noop */ }
+      const commit = dragState.moved && dragState.finalItems &&
+        JSON.stringify(dragState.finalItems.map((i) => i.id)) !== JSON.stringify(dragState.items.map((i) => i.id));
+      clearDragVisuals();
+      if (!commit) {
+        setDragStatus(dragState.kind === "group" ? "Drag groups to reorder" : "Drag skills to reorder");
+        return;
+      }
+      commitDrag();
+    }
+
+    $("#skills-list").addEventListener("pointerdown", startDrag);
+    $("#skills-list").addEventListener("pointermove", moveDrag);
+    $("#skills-list").addEventListener("pointerup", (event) => endDrag(event));
+    $("#skills-list").addEventListener("pointercancel", (event) => { if (dragState && event.pointerId === dragState.pointerId) clearDragVisuals(); });
+    $("#skills-list").addEventListener("lostpointercapture", (event) => { if (dragState && event.pointerId === dragState.pointerId) clearDragVisuals(); });
+
+    load();
+  };
+
 
   ROUTES["skill-categories"] = genericResource({
     title: "Skill groups",
@@ -2687,6 +3186,214 @@
       { label: "Status", render: (item) => statusBadge(item.status) },
       { label: "Featured", render: (item) => boolBadge(item.featured, ["Yes", "—"]) },
       { label: "Verify", render: (item) => (item.verification_url ? `<a class="text-link" href="${esc(item.verification_url)}" target="_blank" rel="noopener">Open ↗</a>` : "—") }
+    ]
+  });
+
+  ROUTES.platforms = genericResource({
+    title: "Lab Platforms",
+    singular: "platform",
+    description: "Manage learning/training platforms. Custom platforms can be added without code changes.",
+    endpoint: "/admin/hands-on-lab-platforms",
+    fields: platformFields,
+    filters: [
+      { key: "is_active", label: "Status", options: [{ value: "true", label: "Active" }, { value: "false", label: "Inactive" }] }
+    ],
+    columns: [
+      { label: "Platform", render: (item) => `<div class="cell-title">${esc(item.name)}</div><div class="cell-sub">${esc(item.website_url || "")}</div>` },
+      { label: "Labs", render: (item) => esc(item.lab_count ?? 0) },
+      { label: "Active", render: (item) => boolBadge(item.is_active, ["Active", "Inactive"], "success") },
+      { label: "Order", render: (item) => esc(item.display_order ?? 0) }
+    ]
+  });
+
+  function labImagesExtraBody(item) {
+    const items = labImagesItems(item);
+    const version = item?.updated_at || "";
+    return `<div class="form-field full project-media">
+      <label class="project-media-title">Lab images</label>
+      <div class="project-media-gallery" id="lab-images-gallery">${labImagesGalleryHtml(items, version, item?.name)}</div>
+      <div class="project-media-upload-row">
+        <div class="project-media-file-wrap">
+          <input type="file" id="lab-images" class="project-media-file" multiple accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" aria-label="Choose lab images" ${canWrite() ? "" : "disabled"} />
+          <button class="btn btn-ghost btn-sm" type="button" id="lab-images-choose" tabindex="-1" ${canWrite() ? "" : "disabled"}>Choose images</button>
+        </div>
+        <span class="project-media-selected" id="lab-images-selected">No images selected</span>
+        <button class="btn btn-primary btn-sm" type="button" id="lab-images-upload" disabled>Upload images</button>
+      </div>
+      <div class="project-media-progress" id="lab-images-progress" hidden aria-hidden="true"><span id="lab-images-progress-bar"></span></div>
+      <span class="project-media-status" id="lab-images-status" role="status" aria-live="polite">JPG, PNG or WebP · 5 MB per image</span>
+    </div>`;
+  }
+
+  function labImagesOnFormReady(form, item) {
+    const state = {
+      labId: item?.id || null,
+      version: item?.updated_at || "",
+      items: labImagesItems(item),
+      pendingImages: []
+    };
+    form._labImages = state;
+    const gallery = form.querySelector("#lab-images-gallery");
+    const imageInput = form.querySelector("#lab-images");
+    const imageChoose = form.querySelector("#lab-images-choose");
+    const imageUpload = form.querySelector("#lab-images-upload");
+    const imageSelected = form.querySelector("#lab-images-selected");
+    const imageStatus = form.querySelector("#lab-images-status");
+    const imageProgress = form.querySelector("#lab-images-progress");
+    const imageProgressBar = form.querySelector("#lab-images-progress-bar");
+
+    function setStatus(message, tone) {
+      imageStatus.textContent = message;
+      imageStatus.className = `project-media-status${tone ? ` ${tone}` : ""}`;
+    }
+
+    function setProgress(percent, visible = true) {
+      imageProgress.hidden = !visible;
+      imageProgress.setAttribute("aria-hidden", visible ? "false" : "true");
+      imageProgressBar.style.width = `${Math.max(0, Math.min(100, percent))}%`;
+    }
+
+    function paint() {
+      gallery.innerHTML = labImagesGalleryHtml(state.items, state.version, item?.name);
+    }
+
+    function applyLabResponse(data) {
+      const lab = data?.lab || data;
+      if (lab && Array.isArray(lab.images)) {
+        state.items = labImagesItems(lab);
+        state.version = lab.updated_at || state.version;
+      }
+      paint();
+    }
+
+    function clearPendingImages() {
+      state.pendingImages = [];
+      imageInput.value = "";
+      imageSelected.textContent = "No images selected";
+      imageUpload.disabled = true;
+    }
+
+    state.uploadImages = async function uploadImages(labId = state.labId) {
+      const files = state.pendingImages.slice();
+      if (!files.length) return;
+      const error = files.map((file) => labImageValidationError(file)).find(Boolean);
+      if (error) {
+        setStatus(error, "error");
+        throw new Error(error);
+      }
+      if (!labId) throw new Error("Save the lab before uploading images.");
+      imageUpload.disabled = true;
+      setProgress(0);
+      setStatus(`Uploading ${files.length} image${files.length === 1 ? "" : "s"}… 0%`, "");
+      const formData = new FormData();
+      files.forEach((file) => formData.append("files", file));
+      const result = await api.upload(`/admin/hands-on-labs/${labId}/images`, formData, {
+        auth: true,
+        onProgress: (percent) => {
+          setProgress(percent);
+          setStatus(`Uploading ${files.length} image${files.length === 1 ? "" : "s"}… ${percent}%`, "");
+        }
+      });
+      clearPendingImages();
+      applyLabResponse(result.data);
+      setStatus(`Uploaded ${files.length} image${files.length === 1 ? "" : "s"} to this lab.`, "success");
+      setProgress(100);
+      setTimeout(() => setProgress(0, false), 700);
+    };
+
+    imageChoose.addEventListener("click", () => imageInput.click());
+
+    imageInput.addEventListener("change", () => {
+      const files = Array.from(imageInput.files || []);
+      setProgress(0, false);
+      const error = files.map((file) => labImageValidationError(file)).find(Boolean);
+      if (error) {
+        state.pendingImages = [];
+        imageInput.value = "";
+        imageSelected.textContent = "No images selected";
+        imageUpload.disabled = true;
+        imageInput.setAttribute("aria-invalid", "true");
+        setStatus(error, "error");
+        return;
+      }
+      imageInput.removeAttribute("aria-invalid");
+      state.pendingImages = files;
+      imageSelected.textContent = files.length ? files.map((file) => file.name).join(", ") : "No images selected";
+      if (files.length && state.labId && canWrite()) {
+        imageUpload.disabled = false;
+        setStatus("Ready to upload images to this lab.", "");
+      } else {
+        imageUpload.disabled = true;
+        setStatus(files.length ? "Ready to upload. Save the lab to publish these images." : "JPG, PNG or WebP · 5 MB per image", "");
+      }
+    });
+
+    imageUpload.addEventListener("click", async () => {
+      try {
+        await state.uploadImages();
+      } catch (error) {
+        setProgress(0, false);
+        setStatus(error.message || "Image upload failed", "error");
+      }
+    });
+
+    gallery.addEventListener("click", async (event) => {
+      const primaryButton = event.target.closest("[data-lab-image-primary]");
+      if (primaryButton) {
+        if (!state.labId) return;
+        primaryButton.disabled = true;
+        setStatus("Updating cover image…", "");
+        try {
+          const result = await api.put(`/admin/hands-on-labs/images/${primaryButton.dataset.labImagePrimary}/primary`, {});
+          applyLabResponse(result.data);
+          setStatus("Cover image updated for this lab.", "success");
+        } catch (error) {
+          paint();
+          setStatus(error.message || "Could not update cover image", "error");
+        }
+        return;
+      }
+      const removeButton = event.target.closest("[data-lab-image-remove]");
+      if (removeButton) {
+        if (!state.labId) return;
+        removeButton.disabled = true;
+        setStatus("Removing image…", "");
+        try {
+          const result = await api.del(`/admin/hands-on-labs/images/${removeButton.dataset.labImageRemove}`);
+          applyLabResponse(result.data);
+          setStatus("Image removed from this lab.", "success");
+        } catch (error) {
+          paint();
+          setStatus(error.message || "Could not remove image", "error");
+        }
+      }
+    });
+  }
+
+  const labImagesFormOptions = {
+    extraBody: labImagesExtraBody,
+    onFormReady: labImagesOnFormReady,
+  };
+
+  ROUTES.labs = genericResource({
+    title: "Hands-on Labs",
+    singular: "lab",
+    description: "Track completed practical labs across training platforms.",
+    endpoint: "/admin/hands-on-labs",
+    fields: labFields,
+    formOptions: labImagesFormOptions,
+    filters: [
+      { key: "platform", label: "Platform", options: [] },
+      { key: "difficulty", label: "Difficulty", options: [{ value: "beginner", label: "Beginner" }, { value: "easy", label: "Easy" }, { value: "medium", label: "Medium" }, { value: "hard", label: "Hard" }] },
+      { key: "status", label: "Status", options: [{ value: "published", label: "Published" }, { value: "draft", label: "Draft" }] },
+      { key: "featured", label: "Featured", options: [{ value: "true", label: "Featured" }, { value: "false", label: "Not featured" }] }
+    ],
+    columns: [
+      { label: "Lab", render: (item) => `<div class="cell-title">${esc(item.name)}</div><div class="cell-sub">${esc(item.platform?.name || item.platform_id || "—")}</div>` },
+      { label: "Category", render: (item) => esc(item.category || "—") },
+      { label: "Difficulty", render: (item) => statusBadge(item.difficulty) },
+      { label: "Status", render: (item) => statusBadge(item.status) },
+      { label: "Featured", render: (item) => boolBadge(item.featured, ["Yes", "—"]) }
     ]
   });
 
